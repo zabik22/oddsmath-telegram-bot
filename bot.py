@@ -19,8 +19,9 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ТОЧНЫЙ СПИСОК ЛИГ (С ДОБАВЛЕННЫМИ ВАРИАЦИЯМИ) ---
+# --- ТОЧНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
+    # --- Из самых первых скриншотов ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -35,7 +36,7 @@ TARGET_LEAGUES = [
     "Algeria - Ligue 1", "Greece - Super League 2", "Serbia - Super Liga",
     "Tunisia - League 2", "International - Friendlies Women U23", "Bulgaria - A PFG",
     "England - Professional Development League", "India - Super League", 
-    "Russia - 1st Division", "Russia - Premier League", # <-- Добавили обе лиги России
+    "Russia - 1st Division", "Russia - Premier League",
     "Qatar - Q League", "Kuwait - Premier League", "Cameroon - Elite One",
     "Georgia - Umaglesi Liga", "Czech Republic - FNL", "Turkey - Super League",
     "Poland - Division 1", "Cyprus - 1st Division",
@@ -45,9 +46,47 @@ TARGET_LEAGUES = [
     "Belgium - Beloften Pro League U21", "England - Premier League 2", "England - Premier League U21",
     "Hungary - NB 2", "Italy - Lega Pro", "Italy - Serie B",
     "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
-    "Morocco - Botola Pro GNF 1", # <-- Марокко здесь
-    "Spain - Primera Division", "Portugal - Primeira Liga",
-    "Ecuador - Serie A"
+    "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
+    "Ecuador - Serie A",
+    
+    # --- Из первых добавленных (Fares Lopes и т.д.) ---
+    "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
+    "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
+    "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
+    "Turkey - Cup", "Iraq - Premier League", "Macedonia - Prva Liga", "Poland - Cup",
+
+    # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 6 СКРИНШОТОВ ---
+    "Netherlands - Eredivisie U19",
+    "Serbia - Prva Liga",
+    "Algeria - Ligue 2",
+    "Uganda - Super League",
+    "South Africa - Cup",
+    "FIFA - World Cup Women",
+    "International - Friendlies Women U20",
+    "Bosnia-Herzegovina - Premier Liga",
+    "Germany - DFB Cup",
+    "Romania - Cup",
+    "Netherlands - KNVB Beker Cup",
+    "Egypt - League Cup",
+    "Spain - Copa del Rey",
+    "Switzerland - Cup",
+    "Africa - CAF - Confederations Cup",
+    "Denmark - DBU Pokalen",
+    "England - League 1",
+    "England - Premier League 2 - Cup",
+    "International - Club Friendlies U21",
+    "International - Premier League International Cup U23",
+    "Wales - Welsh Division One",
+    "England - Conference North",
+    "England - League 2",
+    "England - Northern Division One",
+    "England - Northern Premier Division",
+    "England - Southern Division One",
+    "England - Southern Premier Division",
+    "Northern Ireland - Premiership",
+    "Scotland - Championship",
+    "Italy - Cup",
+    "San Marino - Campionato Sammarinese"
 ]
 
 @app.route('/')
@@ -58,7 +97,6 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- СТРОГАЯ ФИЛЬТРАЦИЯ (ТОЛЬКО ТОЧНОЕ СОВПАДЕНИЕ) ---
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -72,7 +110,7 @@ def get_filtered_leagues():
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
                     
-                    # ТОЛЬКО точное совпадение
+                    # Строгое совпадение по списку
                     if name in TARGET_LEAGUES:
                         all_leagues.append({
                             "id": league_info.get('id'),
