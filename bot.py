@@ -27,7 +27,6 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- ТЕПЕРЬ МЫ ЗНАЕМ ТОЧНУЮ СТРУКТУРУ ---
 def get_all_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -35,11 +34,8 @@ def get_all_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
-
-        # Проходим по странам (ключи '0', '1' и т.д.)
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
-                # Проходим по лигам внутри страны
                 for league_id, league_info in country_data['leagues'].items():
                     all_leagues.append({
                         "id": league_info.get('id'),
@@ -50,14 +46,22 @@ def get_all_leagues():
         print(f"Ошибка лиг: {e}")
         return []
 
-def get_events_for_league(league_id):
+# --- ОБНОВЛЕННАЯ ФУНКЦИЯ С ДЕБАГОМ И ДАТОЙ ---
+def get_events_for_league(league_id, league_name, message):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    params = {"language": "en", "league_id": league_id}
+    
+    # Получаем сегодняшнюю дату
+    today = datetime.now().strftime('%Y-%m-%d')
+    
+    params = {
+        "language": "en", 
+        "league_id": league_id,
+        "date": today # Передаем сегодняшнюю дату
+    }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         
-        # Извлекаем список матчей (структура тоже может быть словарем)
         events = []
         if isinstance(data, dict):
             events_data = data.get('events', data.get('data', {}))
@@ -69,8 +73,14 @@ def get_events_for_league(league_id):
         elif isinstance(data, list):
             events = data
             
+        # ДЕБАГ: Если матчей нет, отправляем ответ сайта в Телеграм
+        if not events:
+            debug_text = str(data)[:500] # Берем первые 500 символов
+            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет API: `{debug_text}`", parse_mode='Markdown')
+            
         return events
-    except Exception:
+    except Exception as e:
+        print(f"Ошибка в лиге {league_name}: {e}")
         return []
 
 def get_odds_details_for_event(event_id):
@@ -89,7 +99,7 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Пожалуйста, подожди...")
+        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня...")
         
         leagues = get_all_leagues()
         if not leagues:
@@ -97,32 +107,32 @@ def run_parser(message):
             return
 
         all_events = []
-        # Берем первые 5 лиг для теста (чтобы не ждать долго)
-        for league in leagues[:5]: 
+        # Берем первые 3 лиги для теста, чтобы быстрее увидеть дебаг
+        for league in leagues[:3]: 
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             
-            events = get_events_for_league(league_id)
+            # Передаем message для дебага
+            events = get_events_for_league(league_id, league_name, message)
+            
             if events:
-                # Берем максимум 5 матчей из лиги для теста, чтобы не зависнуть
                 for ev in events[:5]:
                     all_events.append({
                         "id": ev.get('id'),
-                        "home": ev.get('home'),
-                        "away": ev.get('away'),
+                        "home": ev.get('home', 'Home'),
+                        "away": ev.get('away', 'Away'),
                         "league": league_name
                     })
-            time.sleep(0.5)
+            time.sleep(1) # Пауза, чтобы не спамить
 
         if not all_events:
-            bot.send_message(message.chat.id, "Матчей сегодня не найдено (возможно, API их скрывает для ботов).")
+            bot.send_message(message.chat.id, "❌ Матчей на сегодня не найдено. Посмотри ответы API выше ⬆️")
             return
 
-        bot.send_message(message.chat.id, f"Найдено {len(all_events)} матчей. Собираю коэффициенты 1X2...")
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
         
         final_data = []
-        
         for i, ev in enumerate(all_events):
             odds_data = get_odds_details_for_event(ev['id'])
             
@@ -163,11 +173,10 @@ def run_parser(message):
             
             os.remove(filename)
         else:
-            bot.send_message(message.chat.id, "❌ Матчи нашел, но коэффициенты (opening odds) не спарсились. Возможно, структура кэфов другая.")
+            bot.send_message(message.chat.id, "❌ Матчи нашел, но кэфы (opening odds) не спарсились.")
             
     except Exception as e:
         error_text = traceback.format_exc()
-        print(error_text)
         bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
 
 @bot.message_handler(commands=['start'])
