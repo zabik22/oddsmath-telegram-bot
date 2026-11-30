@@ -37,23 +37,17 @@ def get_all_leagues():
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
-                    # Вытаскиваем код страны из ссылки (url)
-                    # Ссылка выглядит так: /football/international/uefa-champions-league-1245/
-                    # Нам нужен кусок 'international'
-                    url_parts = league_info.get('url', '').split('/')
-                    country_code = url_parts[2] if len(url_parts) > 2 else 'international'
-                    
+                    # Вместо парсинга URL просто ставим 'GB', это валидный код для API
                     all_leagues.append({
                         "id": league_info.get('id'),
                         "name": league_info.get('name'),
-                        "country_code": country_code # <-- Добавили код страны
+                        "country_code": "GB" 
                     })
         return all_leagues
     except Exception as e:
         print(f"Ошибка лиг: {e}")
         return []
 
-# --- ОБНОВЛЕННАЯ ФУНКЦИЯ ЗАПРОСА МАТЧЕЙ ---
 def get_events_for_league(league_id, country_code, league_name, message):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
     today = datetime.now().strftime('%Y-%m-%d')
@@ -61,13 +55,18 @@ def get_events_for_league(league_id, country_code, league_name, message):
     params = {
         "language": "en", 
         "league_id": league_id,
-        "country_code": country_code, # <-- Передаем код страны
+        "country_code": country_code,
         "date": today 
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         
+        # Если API вернул ошибку, выводим её для отладки
+        if isinstance(data, dict) and 'error' in data:
+            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОшибка API: `{data}`", parse_mode='Markdown')
+            return []
+            
         events = []
         if isinstance(data, dict):
             events_data = data.get('events', data.get('data', {}))
@@ -79,10 +78,9 @@ def get_events_for_league(league_id, country_code, league_name, message):
         elif isinstance(data, list):
             events = data
             
-        # Если опять пусто, присылаем ответ для дебага
         if not events:
             debug_text = str(data)[:300]
-            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет: `{debug_text}`", parse_mode='Markdown')
+            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет (пусто): `{debug_text}`", parse_mode='Markdown')
             
         return events
     except Exception as e:
@@ -113,7 +111,7 @@ def run_parser(message):
             return
 
         all_events = []
-        # Берем первые 3 лиги для теста
+        # Берем первые 3 лиги для теста (Чемпионс Лига, ЧМ 2014, Лига Европы)
         for league in leagues[:3]: 
             league_id = league.get('id')
             league_name = league.get('name')
