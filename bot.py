@@ -4,13 +4,11 @@ from flask import Flask, render_template, jsonify
 import telebot
 from telebot.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 import requests
-import pandas as pd
 import time
 from datetime import datetime, timedelta
 import traceback
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
-# Render сам подставит твой URL. Если запускаешь локально, укажи свой.
 RENDER_URL = os.environ.get('RENDER_EXTERNAL_URL', 'https://your-app.onrender.com') 
 
 bot = telebot.TeleBot(BOT_TOKEN)
@@ -23,7 +21,6 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- СПИСОК ЛИГ (ИЗ ТВОИХ СКРИНШОТОВ) ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -52,10 +49,8 @@ TARGET_LEAGUES = [
     "Ecuador - Serie A"
 ]
 
-# Здесь будем хранить данные для веб-приложения
 CACHED_ODDS = []
 
-# --- ВЕБ-СЕРВЕР (Flask) ---
 @app.route('/')
 def home():
     return "Bot is alive!"
@@ -72,7 +67,6 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- ФУНКЦИИ ПАРСИНГА ---
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -80,17 +74,12 @@ def get_filtered_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
-        
-        # Делаем список ключевых слов в нижнем регистре
         target_keywords = [league.lower() for league in TARGET_LEAGUES]
-        
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
                     name_lower = name.lower()
-                    
-                    # Ищем по ключевым словам (защита от опечаток)
                     if any(keyword in name_lower for keyword in target_keywords):
                         all_leagues.append({
                             "id": league_info.get('id'),
@@ -238,17 +227,16 @@ def collect_data():
     CACHED_ODDS = match_details
     print(f"Сбор завершен. Найдено матчей: {len(CACHED_ODDS)}")
 
-# --- КОМАНДЫ БОТА ---
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Нажми /update, чтобы собрать свежие данные, а затем открой мини-приложение.")
+    bot.send_message(message.chat.id, "Привет! Нажми /update или /get_odds, чтобы собрать свежие данные, а затем открой мини-приложение.")
 
-@bot.message_handler(commands=['update'])
+@bot.message_handler(commands=['update', 'get_odds'])
 def update_data(message):
     bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Это займет пару минут...")
     threading.Thread(target=collect_data).start()
     
-    time.sleep(60) # Ждем, пока парсер соберет данные
+    time.sleep(60) 
     
     web_app = WebAppInfo(url=f"{RENDER_URL}/webapp")
     keyboard = InlineKeyboardMarkup()
