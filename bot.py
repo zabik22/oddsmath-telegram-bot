@@ -96,30 +96,45 @@ def run_parser(message):
             bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
             return
 
+        # --- ФИЛЬТР ПО ДАТЕ ---
+        # Получаем сегодняшнюю дату в формате YYYY-MM-DD
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_dt = datetime.now().date()
+
         all_events = []
-        # Берем первые 5 лиг для теста. Для всех лиг убери [:5]
-        for league in leagues[:5]:
+        # Берем первые 15 лиг для теста (чтобы быстрее)
+        for league in leagues[:15]:
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             events = get_events_for_league(league_id, "GB")
             if events:
-                for ev in events[:3]:
+                for ev in events:
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
-                    all_events.append({
-                        "id": event_id,
-                        "league": league_name,
-                        "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                        "away": ev.get('awayteam_name') or ev.get('away') or 'Away'
-                    })
+                    
+                    # Извлекаем время матча (поле 'time' или 'date')
+                    ev_time_str = ev.get('time') or ev.get('date') or ev.get('start_time')
+                    if not ev_time_str:
+                        continue
+                    
+                    # Проверяем, что матч на сегодня
+                    # Если время в формате '2026-11-30 20:00:00' или '2026-11-30'
+                    if today_str in str(ev_time_str):
+                        all_events.append({
+                            "id": event_id,
+                            "league": league_name,
+                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
+                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
+                            "time": ev_time_str
+                        })
             time.sleep(0.3)
 
         if not all_events:
-            bot.send_message(message.chat.id, "❌ Матчей не найдено.")
+            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} не найдено. Возможно, на сегодня нет игр в выбранных лигах.")
             return
 
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей на сегодня. Собираю коэффициенты...")
         final_data = []
 
         for i, ev in enumerate(all_events):
@@ -131,7 +146,6 @@ def run_parser(message):
                     bookies = list(bookies.values())
                 for bookie in bookies:
                     try:
-                        # Ищем стартовые и текущие кэфы
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         
@@ -139,6 +153,7 @@ def run_parser(message):
 
                         final_data.append({
                             "Лига": ev['league'],
+                            "Время": ev['time'],
                             "Матч": f"{ev['home']} vs {ev['away']}",
                             "Букмекер": bookie.get('name', 'Unknown'),
                             "Открытие П1": opening.get('1'),
@@ -154,13 +169,15 @@ def run_parser(message):
 
         if final_data:
             df = pd.DataFrame(final_data)
+            # Сортируем по времени и лиге
+            df = df.sort_values(by=["Время", "Лига"])
             filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y_%H_%M')}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption="✅ Сбор завершен! Вот твой файл.")
+                bot.send_document(message.chat.id, file, caption=f"✅ Сбор завершен! Матчи на {today_str}")
             os.remove(filename)
         else:
-            bot.send_message(message.chat.id, "❌ Кэфы не спарсились. Возможно, структура изменилась.")
+            bot.send_message(message.chat.id, "❌ Кэфы не спарсились (матчи были, но данные пустые).")
             
     except Exception as e:
         error_text = traceback.format_exc()
