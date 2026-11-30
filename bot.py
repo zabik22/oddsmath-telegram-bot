@@ -8,10 +8,10 @@ import pandas as pd
 import time
 from datetime import datetime, timedelta
 import traceback
-import json
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
-RENDER_URL = os.environ.get('RENDER_EXTERNAL_URL', 'https://your-app.onrender.com') # Автоматически подтянется Render
+# Render сам подставит твой URL. Если запускаешь локально, укажи свой.
+RENDER_URL = os.environ.get('RENDER_EXTERNAL_URL', 'https://your-app.onrender.com') 
 
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
@@ -23,6 +23,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
+# --- СПИСОК ЛИГ (ИЗ ТВОИХ СКРИНШОТОВ) ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -54,26 +55,24 @@ TARGET_LEAGUES = [
 # Здесь будем хранить данные для веб-приложения
 CACHED_ODDS = []
 
-# --- ВЕБ-СЕРВЕР ---
+# --- ВЕБ-СЕРВЕР (Flask) ---
 @app.route('/')
 def home():
     return "Bot is alive!"
 
 @app.route('/webapp')
 def webapp():
-    """Отдает HTML страницу для мини-приложения"""
     return render_template('index.html')
 
 @app.route('/api/odds')
 def api_odds():
-    """API для мини-приложения, отдает JSON с кэфами"""
     return jsonify(CACHED_ODDS)
 
 def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- ПАРСИНГ ---
+# --- ФУНКЦИИ ПАРСИНГА ---
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -81,11 +80,18 @@ def get_filtered_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
+        
+        # Делаем список ключевых слов в нижнем регистре
+        target_keywords = [league.lower() for league in TARGET_LEAGUES]
+        
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
-                    name = league_info.get('name')
-                    if name in TARGET_LEAGUES:
+                    name = league_info.get('name', '')
+                    name_lower = name.lower()
+                    
+                    # Ищем по ключевым словам (защита от опечаток)
+                    if any(keyword in name_lower for keyword in target_keywords):
                         all_leagues.append({
                             "id": league_info.get('id'),
                             "name": name
@@ -153,9 +159,7 @@ def convert_to_msk(utc_time_str):
         return utc_time_str
 
 def collect_data():
-    """Собирает данные и сохраняет в глобальную переменную CACHED_ODDS"""
     global CACHED_ODDS
-    
     msk_now = datetime.utcnow() + timedelta(hours=3)
     today_str = msk_now.strftime('%Y-%m-%d')
     
@@ -230,7 +234,6 @@ def collect_data():
             })
         time.sleep(0.2)
 
-    # Сортируем и сохраняем в кэш
     match_details.sort(key=lambda x: x['time'])
     CACHED_ODDS = match_details
     print(f"Сбор завершен. Найдено матчей: {len(CACHED_ODDS)}")
@@ -238,18 +241,15 @@ def collect_data():
 # --- КОМАНДЫ БОТА ---
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Нажми кнопку ниже, чтобы открыть мини-приложение с кэфами.\n\n⚠️ Сначала нажми /update, чтобы бот собрал свежие данные.")
+    bot.send_message(message.chat.id, "Привет! Нажми /update, чтобы собрать свежие данные, а затем открой мини-приложение.")
 
 @bot.message_handler(commands=['update'])
 def update_data(message):
     bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Это займет пару минут...")
-    # Запускаем сбор в фоне
     threading.Thread(target=collect_data).start()
     
-    # Даем боту время собрать данные (ждем 60 секунд, потом показываем кнопку)
-    time.sleep(60) 
+    time.sleep(60) # Ждем, пока парсер соберет данные
     
-    # Создаем кнопку для открытия Web App
     web_app = WebAppInfo(url=f"{RENDER_URL}/webapp")
     keyboard = InlineKeyboardMarkup()
     keyboard.add(InlineKeyboardButton(text="📊 Открыть кэфы", web_app=web_app))
