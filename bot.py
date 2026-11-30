@@ -19,7 +19,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- СПИСОК НУЖНЫХ ЛИГ (ИЗ ТВОИХ СКРИНШОТОВ) ---
+# --- СПИСОК НУЖНЫХ ЛИГ ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -67,7 +67,6 @@ def get_filtered_leagues():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name')
-                    # Оставляем только те лиги, которые есть в нашем списке
                     if name in TARGET_LEAGUES:
                         all_leagues.append({
                             "id": league_info.get('id'),
@@ -125,13 +124,12 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        # Берем сегодняшнюю дату по Москве
+        # --- ВОЗВРАЩАЕМ МОСКОВСКОЕ ВРЕМЯ ---
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
         bot.send_message(message.chat.id, f"⏳ Начинаю сбор данных на {today_str} (МСК). Проверяю только нужные лиги...")
         
-        # Получаем только отфильтрованные лиги
         leagues = get_filtered_leagues()
         if not leagues:
             bot.send_message(message.chat.id, "❌ В списке нужных лиг сегодня нет матчей (или названия не совпали).")
@@ -181,7 +179,8 @@ def run_parser(message):
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
         
-        grouped_data = {}
+        # Собираем данные
+        match_details = []
         
         for i, ev in enumerate(all_events):
             odds_data = get_odds_details_for_event(ev['id'])
@@ -189,96 +188,79 @@ def run_parser(message):
                 continue
                 
             bookies = odds_data['data']
-            league_name = ev['league']
-            match_name = f"{ev['home']} vs {ev['away']}"
-            match_time = ev['time']
+            bookies_list = []
             
-            if league_name not in grouped_data:
-                grouped_data[league_name] = []
-            
-            match_odds = []
             if isinstance(bookies, dict):
                 for bookie_key, bookie in bookies.items():
                     try:
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         if not opening: continue
-                        match_odds.append({
+                        bookies_list.append({
                             "bookie": bookie.get('name') or bookie_key,
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
-                            "p2": opening.get('2'),
-                            "t_p1": live.get('1'),
-                            "t_x": live.get('X'),
-                            "t_p2": live.get('2')
+                            "p2": opening.get('2')
                         })
                     except: continue
             elif isinstance(bookies, list):
                 for bookie in bookies:
                     try:
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                        live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         if not opening: continue
-                        match_odds.append({
+                        bookies_list.append({
                             "bookie": bookie.get('name', 'Unknown'),
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
-                            "p2": opening.get('2'),
-                            "t_p1": live.get('1'),
-                            "t_x": live.get('X'),
-                            "t_p2": live.get('2')
+                            "p2": opening.get('2')
                         })
                     except: continue
             
-            if match_odds:
-                grouped_data[league_name].append({
-                    "match": match_name,
-                    "time": match_time,
-                    "odds": match_odds
+            if bookies_list:
+                match_details.append({
+                    "league": ev['league'],
+                    "match": f"{ev['home']} vs {ev['away']}",
+                    "time": ev['time'],
+                    "odds": bookies_list
                 })
             time.sleep(0.2)
 
-        if not grouped_data:
+        if not match_details:
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # --- ОТПРАВКА В ТЕЛЕГРАМ ---
-        for league_name, matches in grouped_data.items():
-            msg = f"🏆 **{league_name}**\n\n"
-            for m in matches:
-                msg += f"⚽ {m['match']} ({m['time']})\n"
-                for o in m['odds'][:3]:
-                    msg += f"  • {o['bookie']}: {o['p1']} / {o['x']} / {o['p2']}\n"
-                msg += "\n"
+        # --- ОТПРАВКА В ТЕЛЕГРАМ: ПО ОДНОМУ СООБЩЕНИЮ НА МАТЧ (ВСЕ БУКМЕКЕРЫ) ---
+        for match in match_details:
+            msg = f"🏆 **{match['league']}**\n"
+            msg += f"⚽ {match['match']} ({match['time']})\n\n"
+            for o in match['odds']:
+                msg += f"• {o['bookie']}: {o['p1']} / {o['x']} / {o['p2']}\n"
             
+            # Если сообщение слишком длинное, отправляем частями
             if len(msg) > 4000:
                 for i in range(0, len(msg), 4000):
                     bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
             else:
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
-            time.sleep(0.5)
+            time.sleep(0.3)
 
         # --- EXCEL ФАЙЛ ---
         final_data = []
-        for league_name, matches in grouped_data.items():
-            for m in matches:
-                for o in m['odds']:
-                    final_data.append({
-                        "Лига": league_name,
-                        "Время": m['time'],
-                        "Матч": m['match'],
-                        "Букмекер": o['bookie'],
-                        "Открытие П1": o['p1'],
-                        "Открытие X": o['x'],
-                        "Открытие П2": o['p2'],
-                        "Текущий П1": o['t_p1'],
-                        "Текущий X": o['t_x'],
-                        "Текущий П2": o['t_p2']
-                    })
+        for match in match_details:
+            for o in match['odds']:
+                final_data.append({
+                    "Лига": match['league'],
+                    "Время (МСК)": match['time'],
+                    "Матч": match['match'],
+                    "Букмекер": o['bookie'],
+                    "П1": o['p1'],
+                    "X": o['x'],
+                    "П2": o['p2']
+                })
         
         if final_data:
             df = pd.DataFrame(final_data)
-            df = df.sort_values(by=["Время", "Лига"])
+            df = df.sort_values(by=["Время (МСК)", "Лига"])
             filename = f"Кэфы_1X2_{today_str}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
