@@ -1,16 +1,14 @@
 import os
 import threading
-from flask import Flask, render_template, jsonify
+from flask import Flask
 import telebot
-from telebot.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 import requests
+import pandas as pd
 import time
 from datetime import datetime, timedelta
 import traceback
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
-RENDER_URL = os.environ.get('RENDER_EXTERNAL_URL', 'https://your-app.onrender.com') 
-
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
@@ -49,19 +47,9 @@ TARGET_LEAGUES = [
     "Ecuador - Serie A"
 ]
 
-CACHED_ODDS = []
-
 @app.route('/')
 def home():
     return "Bot is alive!"
-
-@app.route('/webapp')
-def webapp():
-    return render_template('index.html')
-
-@app.route('/api/odds')
-def api_odds():
-    return jsonify(CACHED_ODDS)
 
 def run_flask():
     port = int(os.environ.get('PORT', 10000))
@@ -147,102 +135,163 @@ def convert_to_msk(utc_time_str):
     except:
         return utc_time_str
 
-def collect_data():
-    global CACHED_ODDS
-    msk_now = datetime.utcnow() + timedelta(hours=3)
-    today_str = msk_now.strftime('%Y-%m-%d')
-    
-    leagues = get_filtered_leagues()
-    if not leagues: return
-
-    all_events = []
-    for league in leagues:
-        league_id = league.get('id')
-        league_name = league.get('name')
-        if not league_id: continue
+def run_parser(message):
+    try:
+        msk_now = datetime.utcnow() + timedelta(hours=3)
+        today_str = msk_now.strftime('%Y-%m-%d')
         
-        events = get_events_for_league(league_id, "GB")
-        if events:
-            for ev in events:
-                event_id = ev.get('id') or ev.get('event_id')
-                if not event_id: continue
-                
-                ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
-                ev_time_msk = convert_to_msk(ev_time_raw)
-                
-                if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
-                    all_events.append({
-                        "id": event_id,
-                        "league": league_name,
-                        "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                        "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                        "time": ev_time_msk
-                    })
-        time.sleep(0.1)
+        bot.send_message(message.chat.id, f"⏳ Начинаю сбор данных на {today_str} (МСК)...")
+        
+        leagues = get_filtered_leagues()
+        if not leagues:
+            bot.send_message(message.chat.id, "❌ В списке нужных лиг сегодня нет матчей.")
+            return
 
-    match_details = []
-    for ev in all_events:
-        odds_data = get_odds_details_for_event(ev['id'])
-        if not odds_data or 'data' not in odds_data: continue
+        total_leagues = len(leagues)
+        status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
+        
+        all_events = []
+        for idx, league in enumerate(leagues):
+            league_id = league.get('id')
+            league_name = league.get('name')
+            if not league_id: continue
             
-        bookies = odds_data['data']
-        bookies_list = []
-        
-        if isinstance(bookies, dict):
-            for bookie_key, bookie in bookies.items():
+            if idx % 5 == 0:
                 try:
-                    opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                    if not opening: continue
-                    bookies_list.append({
-                        "name": bookie.get('name') or bookie_key,
-                        "p1": opening.get('1'),
-                        "x": opening.get('X'),
-                        "p2": opening.get('2')
-                    })
-                except: continue
-        elif isinstance(bookies, list):
-            for bookie in bookies:
-                try:
-                    opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                    if not opening: continue
-                    bookies_list.append({
-                        "name": bookie.get('name', 'Unknown'),
-                        "p1": opening.get('1'),
-                        "x": opening.get('X'),
-                        "p2": opening.get('2')
-                    })
-                except: continue
-        
-        if bookies_list:
-            match_details.append({
-                "league": ev['league'],
-                "home": ev['home'],
-                "away": ev['away'],
-                "time": ev['time'],
-                "bookies": bookies_list
-            })
-        time.sleep(0.2)
+                    bot.edit_message_text(f"🔍 Проверяю лиги... {idx}/{total_leagues} ({league_name})", 
+                                          chat_id=message.chat.id, message_id=status_msg.message_id)
+                except:
+                    pass
+            
+            events = get_events_for_league(league_id, "GB")
+            if events:
+                for ev in events:
+                    event_id = ev.get('id') or ev.get('event_id')
+                    if not event_id: continue
+                    
+                    ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
+                    ev_time_msk = convert_to_msk(ev_time_raw)
+                    
+                    if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
+                        all_events.append({
+                            "id": event_id,
+                            "league": league_name,
+                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
+                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
+                            "time": ev_time_msk
+                        })
+            time.sleep(0.1)
 
-    match_details.sort(key=lambda x: x['time'])
-    CACHED_ODDS = match_details
-    print(f"Сбор завершен. Найдено матчей: {len(CACHED_ODDS)}")
+        try:
+            bot.delete_message(message.chat.id, status_msg.message_id)
+        except:
+            pass
+
+        if not all_events:
+            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} (МСК) не найдено.")
+            return
+
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
+        
+        match_details = []
+        
+        for i, ev in enumerate(all_events):
+            odds_data = get_odds_details_for_event(ev['id'])
+            if not odds_data or 'data' not in odds_data:
+                continue
+                
+            bookies = odds_data['data']
+            bookies_list = []
+            
+            if isinstance(bookies, dict):
+                for bookie_key, bookie in bookies.items():
+                    try:
+                        opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
+                        if not opening: continue
+                        bookies_list.append({
+                            "bookie": bookie.get('name') or bookie_key,
+                            "p1": opening.get('1'),
+                            "x": opening.get('X'),
+                            "p2": opening.get('2')
+                        })
+                    except: continue
+            elif isinstance(bookies, list):
+                for bookie in bookies:
+                    try:
+                        opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
+                        if not opening: continue
+                        bookies_list.append({
+                            "bookie": bookie.get('name', 'Unknown'),
+                            "p1": opening.get('1'),
+                            "x": opening.get('X'),
+                            "p2": opening.get('2')
+                        })
+                    except: continue
+            
+            if bookies_list:
+                match_details.append({
+                    "league": ev['league'],
+                    "match": f"{ev['home']} vs {ev['away']}",
+                    "time": ev['time'],
+                    "odds": bookies_list
+                })
+            time.sleep(0.2)
+
+        if not match_details:
+            bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
+            return
+
+        # СОРТИРОВКА ПО ВРЕМЕНИ
+        match_details.sort(key=lambda x: x['time'])
+
+        # ОТПРАВКА В ТЕЛЕГРАМ (ЖИРНЫЕ КЭФЫ)
+        for match in match_details:
+            msg = f"🏆 **{match['league']}**\n"
+            msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
+            for o in match['odds']:
+                msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
+            
+            if len(msg) > 4000:
+                for i in range(0, len(msg), 4000):
+                    bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
+            else:
+                bot.send_message(message.chat.id, msg, parse_mode='Markdown')
+            time.sleep(0.3)
+
+        # EXCEL ФАЙЛ
+        final_data = []
+        for match in match_details:
+            for o in match['odds']:
+                final_data.append({
+                    "Лига": match['league'],
+                    "Время (МСК)": match['time'],
+                    "Матч": match['match'],
+                    "Букмекер": o['bookie'],
+                    "П1": o['p1'],
+                    "X": o['x'],
+                    "П2": o['p2']
+                })
+        
+        if final_data:
+            df = pd.DataFrame(final_data)
+            df = df.sort_values(by=["Время (МСК)", "Лига"])
+            filename = f"Кэфы_1X2_{today_str}.xlsx"
+            df.to_excel(filename, index=False)
+            with open(filename, 'rb') as file:
+                bot.send_document(message.chat.id, file, caption="📊 Excel-файл со всеми кэфами")
+            os.remove(filename)
+
+    except Exception as e:
+        error_text = traceback.format_exc()
+        bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Нажми /update или /get_odds, чтобы собрать свежие данные, а затем открой мини-приложение.")
+    bot.send_message(message.chat.id, "Привет! Напиши /get_odds для сбора коэффициентов.")
 
-@bot.message_handler(commands=['update', 'get_odds'])
-def update_data(message):
-    bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Это займет пару минут...")
-    threading.Thread(target=collect_data).start()
-    
-    time.sleep(60) 
-    
-    web_app = WebAppInfo(url=f"{RENDER_URL}/webapp")
-    keyboard = InlineKeyboardMarkup()
-    keyboard.add(InlineKeyboardButton(text="📊 Открыть кэфы", web_app=web_app))
-    
-    bot.send_message(message.chat.id, "✅ Данные собраны! Нажми кнопку ниже, чтобы посмотреть.", reply_markup=keyboard)
+@bot.message_handler(commands=['get_odds'])
+def get_odds(message):
+    threading.Thread(target=run_parser, args=(message,)).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
