@@ -46,42 +46,44 @@ def get_all_leagues():
     except Exception as e:
         return []
 
-def get_events_for_league(league_id, country_code, message):
+# --- НОВАЯ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ ПОИСКА СОБЫТИЙ ---
+def find_events_recursively(obj, events_list):
+    """Рекурсивно ищет все словари с id или event_id и добавляет их в events_list."""
+    if isinstance(obj, dict):
+        # Если это событие (есть id или event_id)
+        if 'id' in obj or 'event_id' in obj:
+            events_list.append(obj)
+        else:
+            # Иначе обходим все значения
+            for value in obj.values():
+                find_events_recursively(value, events_list)
+    elif isinstance(obj, list):
+        for item in obj:
+            find_events_recursively(item, events_list)
+
+def get_events_for_league(league_id, country_code):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
     params = {"language": "en", "league_id": league_id, "country_code": country_code}
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         
-        flat_events = []
+        events = []
         if isinstance(data, dict) and 'data' in data:
-            events_data = data['data']
-            
-            # Функция для распаковки вложенных структур (группы по времени)
-            def extract_events(item):
-                if isinstance(item, dict):
-                    if 'events' in item and isinstance(item['events'], list):
-                        flat_events.extend(item['events'])
-                    elif 'id' in item or 'event_id' in item:
-                        flat_events.append(item)
-                elif isinstance(item, list):
-                    for sub_item in item:
-                        extract_events(sub_item)
-            
-            extract_events(events_data)
+            find_events_recursively(data['data'], events)
                 
-        return flat_events
+        return events
     except Exception as e:
         return []
 
 def get_odds_details_for_event(event_id):
     url = "https://www.oddsmath.com/api/v1/live-odds.json/"
     params = {
-        "event_id": str(event_id), # Приводим к строке на всякий случай
+        "event_id": str(event_id),
         "cat_id": 0,
         "include_exchanges": 1,
         "language": "en",
-        "country_code": "GB" # Жестко передаем валидный код
+        "country_code": "GB"
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
@@ -99,34 +101,28 @@ def run_parser(message):
             return
 
         all_events = []
-        for league in leagues[:10]:
+        for league in leagues[:10]: # Берем первые 10 лиг
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             
-            events = get_events_for_league(league_id, "GB", message)
+            events = get_events_for_league(league_id, "GB")
             if events:
-                for ev in events[:2]: # Берем по 2 матча с лиги
-                    # Надежно вытаскиваем ID
-                    event_id = ev.get('id')
-                    if event_id is None:
-                        event_id = ev.get('event_id')
-                    if event_id is None:
-                        event_id = ev.get('eventId')
-                    
+                # Берем до 3 матчей из лиги для теста
+                for ev in events[:3]:
+                    event_id = ev.get('id') or ev.get('event_id')
                     if not event_id:
                         continue
-                        
                     all_events.append({
                         "id": event_id,
-                        "home": ev.get('home', ev.get('team1', 'Home')),
-                        "away": ev.get('away', ev.get('team2', 'Away')),
+                        "home": ev.get('home', 'Home'),
+                        "away": ev.get('away', 'Away'),
                         "league": league_name
                     })
-            time.sleep(0.5)
+            time.sleep(0.3)
 
         if not all_events:
-            bot.send_message(message.chat.id, "❌ Актуальных матчей сейчас не найдено.")
+            bot.send_message(message.chat.id, "❌ Актуальных матчей сейчас не найдено. Возможно, API временно не отдает данные.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
@@ -138,7 +134,7 @@ def run_parser(message):
             
             # Дебаг только для первого матча, если данные не пришли
             if i == 0 and (not odds_data or 'data' not in odds_data or not odds_data['data']):
-                debug_text = json.dumps(odds_data, indent=2)[:1000]
+                debug_text = json.dumps(odds_data, indent=2)[:800]
                 bot.send_message(message.chat.id, f"🔍 Дебаг кэфов для {ev['home']} (ID: {ev['id']}):\n\n`{debug_text}`", parse_mode='Markdown')
 
             if odds_data and 'data' in odds_data:
