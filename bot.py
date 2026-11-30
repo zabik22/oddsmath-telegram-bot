@@ -19,6 +19,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
+# --- ТОЧНЫЙ СПИСОК ЛИГ (С ДОБАВЛЕННЫМИ ВАРИАЦИЯМИ) ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -33,33 +34,21 @@ TARGET_LEAGUES = [
     "FIFA - World Cup U17", "Romania - Liga 2", "Iran - Pro League",
     "Algeria - Ligue 1", "Greece - Super League 2", "Serbia - Super Liga",
     "Tunisia - League 2", "International - Friendlies Women U23", "Bulgaria - A PFG",
-    "England - Professional Development League", "India - Super League", "Russia - 1st Division",
+    "England - Professional Development League", "India - Super League", 
+    "Russia - 1st Division", "Russia - Premier League", # <-- Добавили обе лиги России
     "Qatar - Q League", "Kuwait - Premier League", "Cameroon - Elite One",
     "Georgia - Umaglesi Liga", "Czech Republic - FNL", "Turkey - Super League",
-    "Poland - Division 1", "Russia - Premier League", "Cyprus - 1st Division",
+    "Poland - Division 1", "Cyprus - 1st Division",
     "Israel - Liga Leumit", "Italy - Serie A", "Denmark - Superliga",
     "Israel - Premier League", "Norway - Tippeligaen", "Poland - Ekstraklasa",
     "Portugal - Liga de Honra", "Romania - Superliga", "Israel - Liga Bet North / South",
     "Belgium - Beloften Pro League U21", "England - Premier League 2", "England - Premier League U21",
     "Hungary - NB 2", "Italy - Lega Pro", "Italy - Serie B",
     "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
-    "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
+    "Morocco - Botola Pro GNF 1", # <-- Марокко здесь
+    "Spain - Primera Division", "Portugal - Primeira Liga",
     "Ecuador - Serie A"
 ]
-
-# Создаем список ключевых слов из названий (разбиваем по словам и убираем мусор)
-# Например, из "Morocco - Botola Pro GNF 1" получим ["morocco", "botola", "pro", "gnf"]
-# Это гарантирует, что мы найдем лигу, даже если она называется чуть иначе.
-KEYWORDS = []
-for league in TARGET_LEAGUES:
-    # Убираем " - " и разбиваем на слова
-    parts = league.lower().replace(" - ", " ").split()
-    # Берем только слова длиннее 2 символов, чтобы не ловить мусор (типа "1", "a")
-    clean_parts = [p for p in parts if len(p) > 2 and p not in ["liga", "division", "league", "premier", "super"]]
-    KEYWORDS.extend(clean_parts)
-
-# Убираем дубликаты
-KEYWORDS = list(set(KEYWORDS))
 
 @app.route('/')
 def home():
@@ -69,6 +58,7 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
+# --- СТРОГАЯ ФИЛЬТРАЦИЯ (ТОЛЬКО ТОЧНОЕ СОВПАДЕНИЕ) ---
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -81,10 +71,9 @@ def get_filtered_leagues():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
-                    name_lower = name.lower()
                     
-                    # Проверяем, есть ли хотя бы одно ключевое слово в названии
-                    if any(keyword in name_lower for keyword in KEYWORDS):
+                    # ТОЛЬКО точное совпадение
+                    if name in TARGET_LEAGUES:
                         all_leagues.append({
                             "id": league_info.get('id'),
                             "name": name
@@ -260,7 +249,7 @@ def run_parser(message):
         # СОРТИРОВКА ПО ВРЕМЕНИ
         match_details.sort(key=lambda x: x['time'])
 
-        # ОТПРАВКА В ТЕЛЕГРАМ (ЖИРНЫЕ КЭФЫ)
+        # ОТПРАВКА В ТЕЛЕГРАМ
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
             msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
@@ -274,7 +263,7 @@ def run_parser(message):
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
             time.sleep(0.3)
 
-        # EXCEL ФАЙЛ
+        # EXCEL
         final_data = []
         for match in match_details:
             for o in match['odds']:
