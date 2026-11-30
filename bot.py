@@ -12,7 +12,6 @@ BOT_TOKEN = os.environ.get('BOT_TOKEN')
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
-# Добавил больше заголовков, чтобы сайт нас не блокировал
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
@@ -28,49 +27,27 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- УМНАЯ ФУНКЦИЯ ЛИГ (С ДЕБАГОМ) ---
-def get_all_leagues(message):
+# --- ТЕПЕРЬ МЫ ЗНАЕМ ТОЧНУЮ СТРУКТУРУ ---
+def get_all_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        
-        if response.status_code != 200:
-            bot.send_message(message.chat.id, f"❌ Сервер вернул код: {response.status_code}")
-            return []
-            
         data = response.json()
         all_leagues = []
 
-        # Пытаемся найти лиги (на случай разных структур)
-        if isinstance(data, list):
-            all_leagues = data
-        elif isinstance(data, dict):
-            if 'data' in data and isinstance(data['data'], list):
-                all_leagues = data['data']
-            elif 'leagues' in data and isinstance(data['leagues'], list):
-                all_leagues = data['leagues']
-            else:
-                # Если структура сложная (страны -> лиги)
-                for key, value in data.items():
-                    if isinstance(value, list) and len(value) > 0:
-                        if isinstance(value[0], dict) and 'id' in value[0]:
-                            all_leagues.extend(value)
-                    elif isinstance(value, dict):
-                        for sub_value in value.values():
-                            if isinstance(sub_value, list) and len(sub_value) > 0:
-                                if isinstance(sub_value[0], dict) and 'id' in sub_value[0]:
-                                    all_leagues.extend(sub_value)
-
-        # Если лиги не нашлись - отправляем сырой ответ в Телеграм
-        if not all_leagues:
-            debug_text = str(data)[:1500] # Берем первые 1500 символов
-            bot.send_message(message.chat.id, f"⚠️ Не смог разобрать лиги. Вот что ответил сайт:\n\n`{debug_text}`", parse_mode='Markdown')
-            return []
-            
+        # Проходим по странам (ключи '0', '1' и т.д.)
+        for country_id, country_data in data.items():
+            if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
+                # Проходим по лигам внутри страны
+                for league_id, league_info in country_data['leagues'].items():
+                    all_leagues.append({
+                        "id": league_info.get('id'),
+                        "name": league_info.get('name')
+                    })
         return all_leagues
     except Exception as e:
-        bot.send_message(message.chat.id, f"⚠️ Ошибка запроса лиг: {e}")
+        print(f"Ошибка лиг: {e}")
         return []
 
 def get_events_for_league(league_id):
@@ -79,9 +56,20 @@ def get_events_for_league(league_id):
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
+        
+        # Извлекаем список матчей (структура тоже может быть словарем)
+        events = []
         if isinstance(data, dict):
-            return data.get('events', data.get('data', []))
-        return data if isinstance(data, list) else []
+            events_data = data.get('events', data.get('data', {}))
+            if isinstance(events_data, dict):
+                for ev_id, ev_info in events_data.items():
+                    events.append(ev_info)
+            elif isinstance(events_data, list):
+                events = events_data
+        elif isinstance(data, list):
+            events = data
+            
+        return events
     except Exception:
         return []
 
@@ -103,21 +91,22 @@ def run_parser(message):
     try:
         bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Пожалуйста, подожди...")
         
-        # Передаем message, чтобы бот мог прислать отчет об ошибке
-        leagues = get_all_leagues(message)
+        leagues = get_all_leagues()
         if not leagues:
-            return # Ошибка уже отправлена выше
+            bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
+            return
 
         all_events = []
-        # Берем первые 3 лиги для теста
-        for league in leagues[:3]: 
+        # Берем первые 5 лиг для теста (чтобы не ждать долго)
+        for league in leagues[:5]: 
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             
             events = get_events_for_league(league_id)
             if events:
-                for ev in events:
+                # Берем максимум 5 матчей из лиги для теста, чтобы не зависнуть
+                for ev in events[:5]:
                     all_events.append({
                         "id": ev.get('id'),
                         "home": ev.get('home'),
@@ -127,10 +116,10 @@ def run_parser(message):
             time.sleep(0.5)
 
         if not all_events:
-            bot.send_message(message.chat.id, "Матчей сегодня не найдено (или API скрывает их).")
+            bot.send_message(message.chat.id, "Матчей сегодня не найдено (возможно, API их скрывает для ботов).")
             return
 
-        bot.send_message(message.chat.id, f"Найдено {len(all_events)} матчей. Собираю коэффициенты...")
+        bot.send_message(message.chat.id, f"Найдено {len(all_events)} матчей. Собираю коэффициенты 1X2...")
         
         final_data = []
         
@@ -174,7 +163,7 @@ def run_parser(message):
             
             os.remove(filename)
         else:
-            bot.send_message(message.chat.id, "❌ Данные собрались пустыми.")
+            bot.send_message(message.chat.id, "❌ Матчи нашел, но коэффициенты (opening odds) не спарсились. Возможно, структура кэфов другая.")
             
     except Exception as e:
         error_text = traceback.format_exc()
