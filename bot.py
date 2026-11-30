@@ -19,7 +19,6 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- СПИСОК НУЖНЫХ ЛИГ ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -122,21 +121,32 @@ def get_odds_details_for_event(event_id):
     except Exception:
         return None
 
+def convert_to_msk(utc_time_str):
+    if not utc_time_str or ':' not in utc_time_str:
+        return utc_time_str
+    try:
+        time_parts = utc_time_str.split(' ')
+        time_only = time_parts[-1]
+        h, m = map(int, time_only.split(':')[:2])
+        dt = datetime(2000, 1, 1, h, m) + timedelta(hours=3)
+        return dt.strftime('%H:%M')
+    except:
+        return utc_time_str
+
 def run_parser(message):
     try:
-        # --- ВОЗВРАЩАЕМ МОСКОВСКОЕ ВРЕМЯ ---
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        bot.send_message(message.chat.id, f"⏳ Начинаю сбор данных на {today_str} (МСК). Проверяю только нужные лиги...")
+        bot.send_message(message.chat.id, f"⏳ Начинаю сбор данных на {today_str} (МСК). Проверяю нужные лиги...")
         
         leagues = get_filtered_leagues()
         if not leagues:
-            bot.send_message(message.chat.id, "❌ В списке нужных лиг сегодня нет матчей (или названия не совпали).")
+            bot.send_message(message.chat.id, "❌ В списке нужных лиг сегодня нет матчей.")
             return
 
         total_leagues = len(leagues)
-        status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг из списка...")
+        status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
         
         all_events = []
         for idx, league in enumerate(leagues):
@@ -157,14 +167,16 @@ def run_parser(message):
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
-                    ev_time = ev.get('time') or ev.get('_group_time') or ''
-                    if today_str in str(ev_time):
+                    ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
+                    ev_time_msk = convert_to_msk(ev_time_raw)
+                    
+                    if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
                         all_events.append({
                             "id": event_id,
                             "league": league_name,
                             "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
                             "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time
+                            "time": ev_time_msk
                         })
             time.sleep(0.1)
 
@@ -174,12 +186,11 @@ def run_parser(message):
             pass
 
         if not all_events:
-            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} в выбранных лигах не найдено.")
+            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} (МСК) не найдено.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
         
-        # Собираем данные
         match_details = []
         
         for i, ev in enumerate(all_events):
@@ -229,14 +240,14 @@ def run_parser(message):
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # --- ОТПРАВКА В ТЕЛЕГРАМ: ПО ОДНОМУ СООБЩЕНИЮ НА МАТЧ (ВСЕ БУКМЕКЕРЫ) ---
+        # --- ОТПРАВКА В ТЕЛЕГРАМ С ВЫДЕЛЕНИЕМ КЭФОВ ---
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
-            msg += f"⚽ {match['match']} ({match['time']})\n\n"
+            msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
             for o in match['odds']:
-                msg += f"• {o['bookie']}: {o['p1']} / {o['x']} / {o['p2']}\n"
+                # Жирный шрифт + обратные кавычки (моноширинный, выглядит как выделение)
+                msg += f"• {o['bookie']}: `{o['p1']}` / `{o['x']}` / `{o['p2']}`\n"
             
-            # Если сообщение слишком длинное, отправляем частями
             if len(msg) > 4000:
                 for i in range(0, len(msg), 4000):
                     bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
@@ -244,7 +255,7 @@ def run_parser(message):
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
             time.sleep(0.3)
 
-        # --- EXCEL ФАЙЛ ---
+        # --- EXCEL ---
         final_data = []
         for match in match_details:
             for o in match['odds']:
