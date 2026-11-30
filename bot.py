@@ -40,46 +40,48 @@ def get_all_leagues():
                 for league_id, league_info in country_data['leagues'].items():
                     all_leagues.append({
                         "id": league_info.get('id'),
-                        "name": league_info.get('name'),
-                        "country_code": "GB"
+                        "name": league_info.get('name')
                     })
         return all_leagues
     except Exception as e:
-        print(f"Ошибка лиг: {e}")
         return []
 
-def get_events_for_league(league_id, country_code, league_name, message):
+def get_events_for_league(league_id, country_code, message):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
     params = {"language": "en", "league_id": league_id, "country_code": country_code}
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         
-        events = []
+        flat_events = []
         if isinstance(data, dict) and 'data' in data:
             events_data = data['data']
-            if isinstance(events_data, dict):
-                for ev_id, ev_info in events_data.items():
-                    # Добавляем country_code в каждое событие
-                    ev_info['country_code'] = country_code
-                    events.append(ev_info)
-            elif isinstance(events_data, list):
-                for ev_info in events_data:
-                    ev_info['country_code'] = country_code
-                    events.append(ev_info)
+            
+            # Функция для распаковки вложенных структур (группы по времени)
+            def extract_events(item):
+                if isinstance(item, dict):
+                    if 'events' in item and isinstance(item['events'], list):
+                        flat_events.extend(item['events'])
+                    elif 'id' in item or 'event_id' in item:
+                        flat_events.append(item)
+                elif isinstance(item, list):
+                    for sub_item in item:
+                        extract_events(sub_item)
+            
+            extract_events(events_data)
                 
-        return events
+        return flat_events
     except Exception as e:
         return []
 
-def get_odds_details_for_event(event_id, country_code):
+def get_odds_details_for_event(event_id):
     url = "https://www.oddsmath.com/api/v1/live-odds.json/"
     params = {
-        "event_id": event_id,
+        "event_id": str(event_id), # Приводим к строке на всякий случай
         "cat_id": 0,
         "include_exchanges": 1,
         "language": "en",
-        "country_code": country_code  # <-- добавили обязательный параметр
+        "country_code": "GB" # Жестко передаем валидный код
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
@@ -100,22 +102,26 @@ def run_parser(message):
         for league in leagues[:10]:
             league_id = league.get('id')
             league_name = league.get('name')
-            country_code = league.get('country_code')
-            if not league_id or not country_code: continue
+            if not league_id: continue
             
-            events = get_events_for_league(league_id, country_code, league_name, message)
+            events = get_events_for_league(league_id, "GB", message)
             if events:
-                for ev in events[:2]:
-                    # Пытаемся извлечь event_id из разных возможных полей
-                    event_id = ev.get('id') or ev.get('event_id') or ev.get('eventId')
+                for ev in events[:2]: # Берем по 2 матча с лиги
+                    # Надежно вытаскиваем ID
+                    event_id = ev.get('id')
+                    if event_id is None:
+                        event_id = ev.get('event_id')
+                    if event_id is None:
+                        event_id = ev.get('eventId')
+                    
                     if not event_id:
                         continue
+                        
                     all_events.append({
                         "id": event_id,
-                        "home": ev.get('home', 'Home'),
-                        "away": ev.get('away', 'Away'),
-                        "league": league_name,
-                        "country_code": ev.get('country_code')  # сохраняем для запроса кэфов
+                        "home": ev.get('home', ev.get('team1', 'Home')),
+                        "away": ev.get('away', ev.get('team2', 'Away')),
+                        "league": league_name
                     })
             time.sleep(0.5)
 
@@ -126,15 +132,14 @@ def run_parser(message):
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
         
         final_data = []
-        debug_sent = False
         
         for i, ev in enumerate(all_events):
-            odds_data = get_odds_details_for_event(ev['id'], ev['country_code'])
+            odds_data = get_odds_details_for_event(ev['id'])
             
+            # Дебаг только для первого матча, если данные не пришли
             if i == 0 and (not odds_data or 'data' not in odds_data or not odds_data['data']):
                 debug_text = json.dumps(odds_data, indent=2)[:1000]
-                bot.send_message(message.chat.id, f"🔍 Дебаг кэфов для {ev['home']}:\n\n`{debug_text}`", parse_mode='Markdown')
-                debug_sent = True
+                bot.send_message(message.chat.id, f"🔍 Дебаг кэфов для {ev['home']} (ID: {ev['id']}):\n\n`{debug_text}`", parse_mode='Markdown')
 
             if odds_data and 'data' in odds_data:
                 bookies = odds_data['data']
@@ -143,6 +148,7 @@ def run_parser(message):
                     
                 for bookie in bookies:
                     try:
+                        # Пытаемся найти стартовые кэфы
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         
