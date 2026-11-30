@@ -240,13 +240,16 @@ def run_parser(message):
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # --- ОТПРАВКА В ТЕЛЕГРАМ С ВЫДЕЛЕНИЕМ КЭФОВ ---
+        # --- СОРТИРОВКА ПО ВРЕМЕНИ (от ранних к поздним) ---
+        match_details.sort(key=lambda x: x['time'])
+
+        # --- ОТПРАВКА В ТЕЛЕГРАМ (ЖИРНЫЕ КЭФЫ) ---
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
             msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
             for o in match['odds']:
-                # Жирный шрифт + обратные кавычки (моноширинный, выглядит как выделение)
-                msg += f"• {o['bookie']}: `{o['p1']}` / `{o['x']}` / `{o['p2']}`\n"
+                # Используем ** для жирного шрифта
+                msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
             
             if len(msg) > 4000:
                 for i in range(0, len(msg), 4000):
