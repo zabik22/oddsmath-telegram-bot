@@ -37,11 +37,10 @@ def get_all_leagues():
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
-                    # Вместо парсинга URL просто ставим 'GB', это валидный код для API
                     all_leagues.append({
                         "id": league_info.get('id'),
                         "name": league_info.get('name'),
-                        "country_code": "GB" 
+                        "country_code": "GB"
                     })
         return all_leagues
     except Exception as e:
@@ -50,26 +49,24 @@ def get_all_leagues():
 
 def get_events_for_league(league_id, country_code, league_name, message):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    today = datetime.now().strftime('%Y-%m-%d')
     
+    # Убрали параметр date, чтобы API не пытался фильтровать по несуществующему дню
     params = {
         "language": "en", 
         "league_id": league_id,
-        "country_code": country_code,
-        "date": today 
+        "country_code": country_code
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         
-        # Если API вернул ошибку, выводим её для отладки
         if isinstance(data, dict) and 'error' in data:
             bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОшибка API: `{data}`", parse_mode='Markdown')
             return []
             
         events = []
         if isinstance(data, dict):
-            events_data = data.get('events', data.get('data', {}))
+            events_data = data.get('data', [])
             if isinstance(events_data, dict):
                 for ev_id, ev_info in events_data.items():
                     events.append(ev_info)
@@ -78,9 +75,9 @@ def get_events_for_league(league_id, country_code, league_name, message):
         elif isinstance(data, list):
             events = data
             
+        # Если матчей нет, просто сообщаем, что в лиге пусто (без спама дебагом)
         if not events:
-            debug_text = str(data)[:300]
-            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет (пусто): `{debug_text}`", parse_mode='Markdown')
+            bot.send_message(message.chat.id, f"📭 Лига: {league_name} — матчей сейчас нет.")
             
         return events
     except Exception as e:
@@ -103,7 +100,7 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня...")
+        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу актуальные матчи...")
         
         leagues = get_all_leagues()
         if not leagues:
@@ -111,8 +108,8 @@ def run_parser(message):
             return
 
         all_events = []
-        # Берем первые 3 лиги для теста (Чемпионс Лига, ЧМ 2014, Лига Европы)
-        for league in leagues[:3]: 
+        # Берем первые 5 лиг для теста, чтобы быстрее получить результат
+        for league in leagues[:5]: 
             league_id = league.get('id')
             league_name = league.get('name')
             country_code = league.get('country_code')
@@ -122,8 +119,8 @@ def run_parser(message):
             events = get_events_for_league(league_id, country_code, league_name, message)
             
             if events:
-                # Берем по 5 матчей на лигу для теста
-                for ev in events[:5]:
+                # Берем по 3 матча на лигу для теста, чтобы не зависнуть
+                for ev in events[:3]:
                     all_events.append({
                         "id": ev.get('id'),
                         "home": ev.get('home', 'Home'),
@@ -133,7 +130,7 @@ def run_parser(message):
             time.sleep(1)
 
         if not all_events:
-            bot.send_message(message.chat.id, "❌ Матчей на сегодня не найдено. Посмотри ответы API выше ⬆️")
+            bot.send_message(message.chat.id, "❌ Актуальных матчей сейчас не найдено. Попробуй позже.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
@@ -171,7 +168,7 @@ def run_parser(message):
 
         if final_data:
             df = pd.DataFrame(final_data)
-            filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y')}.xlsx"
+            filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y_%H_%M')}.xlsx"
             df.to_excel(filename, index=False)
             
             with open(filename, 'rb') as file:
