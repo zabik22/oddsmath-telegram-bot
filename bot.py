@@ -5,7 +5,7 @@ import telebot
 import requests
 import pandas as pd
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 import traceback
 import json
 
@@ -66,21 +66,15 @@ def find_events_recursively(obj, events_list, current_group_time=None):
 
 def get_events_for_league(league_id, country_code):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    # Передаем сегодняшнюю дату
-    today_str = datetime.now().strftime('%Y-%m-%d')
+    # Убрали параметр date, чтобы сайт отдавал всю доступную линию
     params = {
         "language": "en", 
         "league_id": league_id, 
-        "country_code": country_code,
-        "date": today_str
+        "country_code": country_code
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
-        
-        if isinstance(data, dict) and 'error' in data:
-            return []
-            
         events = []
         if isinstance(data, dict) and 'data' in data:
             find_events_recursively(data['data'], events)
@@ -105,42 +99,49 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня...")
+        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня (по Москве)...")
         leagues = get_all_leagues()
         if not leagues:
             bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
             return
 
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        # Получаем сегодняшнюю дату по Москве (UTC+3)
+        msk_now = datetime.utcnow() + timedelta(hours=3)
+        today_str = msk_now.strftime('%Y-%m-%d')
+        
         all_events = []
         
-        # Берем первые 30 лиг
-        for league in leagues[:30]:
+        # Идем по ВСЕМ лигам (убрали [:30])
+        for league in leagues:
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             
-            # Запрашиваем матчи с датой
             events = get_events_for_league(league_id, "GB")
             if events:
                 for ev in events:
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
-                    all_events.append({
-                        "id": event_id,
-                        "league": league_name,
-                        "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                        "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                        "time": ev.get('time') or ev.get('_group_time') or 'Неизвестно'
-                    })
+                    ev_time = ev.get('time') or ev.get('_group_time') or ''
+                    ev_url = ev.get('url', '')
+                    
+                    # Проверяем: дата матча сегодня по Москве (ищем в URL или во времени)
+                    if today_str in str(ev_time) or today_str in ev_url:
+                        all_events.append({
+                            "id": event_id,
+                            "league": league_name,
+                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
+                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
+                            "time": ev_time if ev_time else "Неизвестно"
+                        })
             time.sleep(0.2)
 
         if not all_events:
-            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} не найдено.")
+            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} (МСК) не найдено.")
             return
 
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей на сегодня. Собираю коэффициенты...")
         final_data = []
 
         for i, ev in enumerate(all_events):
@@ -158,7 +159,7 @@ def run_parser(message):
                             
                             final_data.append({
                                 "Лига": ev['league'],
-                                "Время": ev['time'],
+                                "Время (МСК)": ev['time'], # Время пока как есть, потом можем перевести
                                 "Матч": f"{ev['home']} vs {ev['away']}",
                                 "Букмекер": bookie.get('name', 'Unknown'),
                                 "Открытие П1": opening.get('1'),
@@ -179,7 +180,7 @@ def run_parser(message):
                             
                             final_data.append({
                                 "Лига": ev['league'],
-                                "Время": ev['time'],
+                                "Время (МСК)": ev['time'],
                                 "Матч": f"{ev['home']} vs {ev['away']}",
                                 "Букмекер": bookie.get('name') or bookie_key,
                                 "Открытие П1": opening.get('1'),
@@ -194,11 +195,11 @@ def run_parser(message):
 
         if final_data:
             df = pd.DataFrame(final_data)
-            df = df.sort_values(by=["Время", "Лига"])
-            filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y_%H_%M')}.xlsx"
+            df = df.sort_values(by=["Время (МСК)", "Лига"])
+            filename = f"Кэфы_1X2_{today_str}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption=f"✅ Сбор завершен! Матчи на {today_str}")
+                bot.send_document(message.chat.id, file, caption=f"✅ Сбор завершен! Матчи на {today_str} (МСК)")
             os.remove(filename)
         else:
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
