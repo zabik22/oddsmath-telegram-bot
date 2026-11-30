@@ -37,26 +37,32 @@ def get_all_leagues():
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
+                    # Вытаскиваем код страны из ссылки (url)
+                    # Ссылка выглядит так: /football/international/uefa-champions-league-1245/
+                    # Нам нужен кусок 'international'
+                    url_parts = league_info.get('url', '').split('/')
+                    country_code = url_parts[2] if len(url_parts) > 2 else 'international'
+                    
                     all_leagues.append({
                         "id": league_info.get('id'),
-                        "name": league_info.get('name')
+                        "name": league_info.get('name'),
+                        "country_code": country_code # <-- Добавили код страны
                     })
         return all_leagues
     except Exception as e:
         print(f"Ошибка лиг: {e}")
         return []
 
-# --- ОБНОВЛЕННАЯ ФУНКЦИЯ С ДЕБАГОМ И ДАТОЙ ---
-def get_events_for_league(league_id, league_name, message):
+# --- ОБНОВЛЕННАЯ ФУНКЦИЯ ЗАПРОСА МАТЧЕЙ ---
+def get_events_for_league(league_id, country_code, league_name, message):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    
-    # Получаем сегодняшнюю дату
     today = datetime.now().strftime('%Y-%m-%d')
     
     params = {
         "language": "en", 
         "league_id": league_id,
-        "date": today # Передаем сегодняшнюю дату
+        "country_code": country_code, # <-- Передаем код страны
+        "date": today 
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
@@ -73,10 +79,10 @@ def get_events_for_league(league_id, league_name, message):
         elif isinstance(data, list):
             events = data
             
-        # ДЕБАГ: Если матчей нет, отправляем ответ сайта в Телеграм
+        # Если опять пусто, присылаем ответ для дебага
         if not events:
-            debug_text = str(data)[:500] # Берем первые 500 символов
-            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет API: `{debug_text}`", parse_mode='Markdown')
+            debug_text = str(data)[:300]
+            bot.send_message(message.chat.id, f"🔍 Лига: {league_name}\nОтвет: `{debug_text}`", parse_mode='Markdown')
             
         return events
     except Exception as e:
@@ -107,16 +113,18 @@ def run_parser(message):
             return
 
         all_events = []
-        # Берем первые 3 лиги для теста, чтобы быстрее увидеть дебаг
+        # Берем первые 3 лиги для теста
         for league in leagues[:3]: 
             league_id = league.get('id')
             league_name = league.get('name')
-            if not league_id: continue
+            country_code = league.get('country_code')
             
-            # Передаем message для дебага
-            events = get_events_for_league(league_id, league_name, message)
+            if not league_id or not country_code: continue
+            
+            events = get_events_for_league(league_id, country_code, league_name, message)
             
             if events:
+                # Берем по 5 матчей на лигу для теста
                 for ev in events[:5]:
                     all_events.append({
                         "id": ev.get('id'),
@@ -124,7 +132,7 @@ def run_parser(message):
                         "away": ev.get('away', 'Away'),
                         "league": league_name
                     })
-            time.sleep(1) # Пауза, чтобы не спамить
+            time.sleep(1)
 
         if not all_events:
             bot.send_message(message.chat.id, "❌ Матчей на сегодня не найдено. Посмотри ответы API выше ⬆️")
