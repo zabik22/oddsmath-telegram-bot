@@ -46,19 +46,28 @@ def get_all_leagues():
     except Exception:
         return []
 
-def find_events_recursively(obj, events_list):
+# --- УМНЫЙ ПОИСК МАТЧЕЙ С СОХРАНЕНИЕМ ВРЕМЕНИ ГРУППЫ ---
+def find_events_recursively(obj, events_list, current_group_time=None):
     if isinstance(obj, dict):
+        # Если в объекте есть поле 'time' и это не сам матч, запоминаем его как время группы
+        if 'time' in obj and 'events' in obj:
+            current_group_time = obj['time']
+            
         has_id = 'id' in obj or 'event_id' in obj
         if has_id:
             val = obj.get('id') or obj.get('event_id')
             if isinstance(val, int) or (isinstance(val, str) and '-' not in val):
+                # Добавляем время группы в объект матча, если его там нет
+                if 'time' not in obj and current_group_time:
+                    obj['_group_time'] = current_group_time
                 events_list.append(obj)
                 return
+                
         for value in obj.values():
-            find_events_recursively(value, events_list)
+            find_events_recursively(value, events_list, current_group_time)
     elif isinstance(obj, list):
         for item in obj:
-            find_events_recursively(item, events_list)
+            find_events_recursively(item, events_list, current_group_time)
 
 def get_events_for_league(league_id, country_code):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
@@ -96,13 +105,10 @@ def run_parser(message):
             bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
             return
 
-        # --- ФИЛЬТР ПО ДАТЕ ---
-        # Получаем сегодняшнюю дату в формате YYYY-MM-DD
         today_str = datetime.now().strftime('%Y-%m-%d')
-        today_dt = datetime.now().date()
-
         all_events = []
-        # Берем первые 15 лиг для теста (чтобы быстрее)
+        
+        # Берем первые 15 лиг
         for league in leagues[:15]:
             league_id = league.get('id')
             league_name = league.get('name')
@@ -113,22 +119,23 @@ def run_parser(message):
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
-                    # Извлекаем время матча (поле 'time' или 'date')
-                    ev_time_str = ev.get('time') or ev.get('date') or ev.get('start_time')
-                    if not ev_time_str:
-                        continue
+                    # Время матча: ищем в поле 'time', или в '_group_time' (из группы)
+                    ev_time = ev.get('time') or ev.get('_group_time') or ''
                     
-                    # Проверяем, что матч на сегодня
-                    # Если время в формате '2026-11-30 20:00:00' или '2026-11-30'
-                    if today_str in str(ev_time_str):
+                    # Проверка на сегодня: ищем дату в URL или в времени
+                    ev_url = ev.get('url', '')
+                    is_today = (today_str in str(ev_time)) or (today_str in ev_url)
+                    
+                    if is_today:
                         all_events.append({
                             "id": event_id,
                             "league": league_name,
                             "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
                             "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time_str
+                            "time": ev_time if ev_time else "Время не указано",
+                            "url": ev_url
                         })
-            time.sleep(0.3)
+            time.sleep(0.2)
 
         if not all_events:
             bot.send_message(message.chat.id, f"❌ Матчей на {today_str} не найдено. Возможно, на сегодня нет игр в выбранных лигах.")
@@ -169,7 +176,6 @@ def run_parser(message):
 
         if final_data:
             df = pd.DataFrame(final_data)
-            # Сортируем по времени и лиге
             df = df.sort_values(by=["Время", "Лига"])
             filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y_%H_%M')}.xlsx"
             df.to_excel(filename, index=False)
