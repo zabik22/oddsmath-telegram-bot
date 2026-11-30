@@ -60,21 +60,26 @@ def get_events_for_league(league_id, country_code, league_name, message):
             events_data = data['data']
             if isinstance(events_data, dict):
                 for ev_id, ev_info in events_data.items():
+                    # Добавляем country_code в каждое событие
+                    ev_info['country_code'] = country_code
                     events.append(ev_info)
             elif isinstance(events_data, list):
-                events = events_data
+                for ev_info in events_data:
+                    ev_info['country_code'] = country_code
+                    events.append(ev_info)
                 
         return events
     except Exception as e:
         return []
 
-def get_odds_details_for_event(event_id):
+def get_odds_details_for_event(event_id, country_code):
     url = "https://www.oddsmath.com/api/v1/live-odds.json/"
     params = {
         "event_id": event_id,
         "cat_id": 0,
         "include_exchanges": 1,
-        "language": "en"
+        "language": "en",
+        "country_code": country_code  # <-- добавили обязательный параметр
     }
     try:
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
@@ -92,7 +97,7 @@ def run_parser(message):
             return
 
         all_events = []
-        for league in leagues[:10]: # Расширил до 10 лиг, чтобы точно найти матчи
+        for league in leagues[:10]:
             league_id = league.get('id')
             league_name = league.get('name')
             country_code = league.get('country_code')
@@ -100,12 +105,17 @@ def run_parser(message):
             
             events = get_events_for_league(league_id, country_code, league_name, message)
             if events:
-                for ev in events[:2]: # Берем по 2 матча с лиги
+                for ev in events[:2]:
+                    # Пытаемся извлечь event_id из разных возможных полей
+                    event_id = ev.get('id') or ev.get('event_id') or ev.get('eventId')
+                    if not event_id:
+                        continue
                     all_events.append({
-                        "id": ev.get('id'),
+                        "id": event_id,
                         "home": ev.get('home', 'Home'),
                         "away": ev.get('away', 'Away'),
-                        "league": league_name
+                        "league": league_name,
+                        "country_code": ev.get('country_code')  # сохраняем для запроса кэфов
                     })
             time.sleep(0.5)
 
@@ -116,18 +126,15 @@ def run_parser(message):
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
         
         final_data = []
-        debug_sent = False # Флаг, чтобы отправить дебаг только один раз
+        debug_sent = False
         
         for i, ev in enumerate(all_events):
-            odds_data = get_odds_details_for_event(ev['id'])
+            odds_data = get_odds_details_for_event(ev['id'], ev['country_code'])
             
-            # --- БЛОК ДЕБАГА ---
-            # Если это первый матч и данных нет, отправляем сырой ответ в чат
             if i == 0 and (not odds_data or 'data' not in odds_data or not odds_data['data']):
-                debug_text = json.dumps(odds_data, indent=2)[:1000] # Берем первые 1000 символов
+                debug_text = json.dumps(odds_data, indent=2)[:1000]
                 bot.send_message(message.chat.id, f"🔍 Дебаг кэфов для {ev['home']}:\n\n`{debug_text}`", parse_mode='Markdown')
                 debug_sent = True
-            # -------------------
 
             if odds_data and 'data' in odds_data:
                 bookies = odds_data['data']
@@ -136,7 +143,6 @@ def run_parser(message):
                     
                 for bookie in bookies:
                     try:
-                        # Пытаемся найти стартовые кэфы под разными именами
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         
@@ -153,7 +159,7 @@ def run_parser(message):
                             "Текущий X": live.get('X'),
                             "Текущий П2": live.get('2')
                         })
-                    except Exception as e:
+                    except Exception:
                         continue
             time.sleep(0.3)
 
