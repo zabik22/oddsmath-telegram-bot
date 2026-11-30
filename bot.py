@@ -12,8 +12,12 @@ BOT_TOKEN = os.environ.get('BOT_TOKEN')
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
+# Добавил больше заголовков, чтобы сайт нас не блокировал
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://www.oddsmath.com/",
+    "Origin": "https://www.oddsmath.com"
 }
 
 @app.route('/')
@@ -24,39 +28,51 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ПОЛУЧЕНИЯ ЛИГ ---
-def get_all_leagues():
+# --- УМНАЯ ФУНКЦИЯ ЛИГ (С ДЕБАГОМ) ---
+def get_all_leagues(message):
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
+    params = {"language": "en"}
     try:
-        response = requests.get(url, headers=HEADERS, timeout=10)
+        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        
+        if response.status_code != 200:
+            bot.send_message(message.chat.id, f"❌ Сервер вернул код: {response.status_code}")
+            return []
+            
         data = response.json()
-        
         all_leagues = []
-        # Если сайт прислал словарь (dict), вытаскиваем лиги оттуда
-        if isinstance(data, dict):
+
+        # Пытаемся найти лиги (на случай разных структур)
+        if isinstance(data, list):
+            all_leagues = data
+        elif isinstance(data, dict):
             if 'data' in data and isinstance(data['data'], list):
-                return data['data']
-            if 'leagues' in data and isinstance(data['leagues'], list):
-                return data['leagues']
+                all_leagues = data['data']
+            elif 'leagues' in data and isinstance(data['leagues'], list):
+                all_leagues = data['leagues']
+            else:
+                # Если структура сложная (страны -> лиги)
+                for key, value in data.items():
+                    if isinstance(value, list) and len(value) > 0:
+                        if isinstance(value[0], dict) and 'id' in value[0]:
+                            all_leagues.extend(value)
+                    elif isinstance(value, dict):
+                        for sub_value in value.values():
+                            if isinstance(sub_value, list) and len(sub_value) > 0:
+                                if isinstance(sub_value[0], dict) and 'id' in sub_value[0]:
+                                    all_leagues.extend(sub_value)
+
+        # Если лиги не нашлись - отправляем сырой ответ в Телеграм
+        if not all_leagues:
+            debug_text = str(data)[:1500] # Берем первые 1500 символов
+            bot.send_message(message.chat.id, f"⚠️ Не смог разобрать лиги. Вот что ответил сайт:\n\n`{debug_text}`", parse_mode='Markdown')
+            return []
             
-            # Если структура сложнее (например, страны -> лиги)
-            for key, value in data.items():
-                if isinstance(value, list):
-                    all_leagues.extend(value)
-                elif isinstance(value, dict) and 'leagues' in value:
-                    all_leagues.extend(value['leagues'])
-            return all_leagues
-        
-        # Если это уже список, просто отдаем его
-        elif isinstance(data, list):
-            return data
-            
-        return []
+        return all_leagues
     except Exception as e:
-        print(f"Ошибка лиг: {e}")
+        bot.send_message(message.chat.id, f"⚠️ Ошибка запроса лиг: {e}")
         return []
 
-# --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ПОЛУЧЕНИЯ МАТЧЕЙ ---
 def get_events_for_league(league_id):
     url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
     params = {"language": "en", "league_id": league_id}
@@ -85,16 +101,16 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Это займет несколько минут. Пожалуйста, подожди...")
+        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Пожалуйста, подожди...")
         
-        leagues = get_all_leagues()
+        # Передаем message, чтобы бот мог прислать отчет об ошибке
+        leagues = get_all_leagues(message)
         if not leagues:
-            bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
-            return
+            return # Ошибка уже отправлена выше
 
         all_events = []
-        # Берем первые 5 лиг для теста
-        for league in leagues[:5]: 
+        # Берем первые 3 лиги для теста
+        for league in leagues[:3]: 
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
@@ -121,10 +137,8 @@ def run_parser(message):
         for i, ev in enumerate(all_events):
             odds_data = get_odds_details_for_event(ev['id'])
             
-            # Добавил проверку, что 'data' - это список, а не словарь
             if odds_data and 'data' in odds_data:
                 bookies = odds_data['data']
-                # Если это словарь, превращаем в список
                 if isinstance(bookies, dict):
                     bookies = list(bookies.values())
                     
@@ -160,7 +174,7 @@ def run_parser(message):
             
             os.remove(filename)
         else:
-            bot.send_message(message.chat.id, "❌ Данные собрались пустыми. Возможно, сайт поменял структуру.")
+            bot.send_message(message.chat.id, "❌ Данные собрались пустыми.")
             
     except Exception as e:
         error_text = traceback.format_exc()
