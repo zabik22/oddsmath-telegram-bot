@@ -96,39 +96,45 @@ def get_odds_details_for_event(event_id):
 
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи...")
+        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня...")
         leagues = get_all_leagues()
         if not leagues:
             bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
             return
 
+        today_str = datetime.now().strftime('%Y-%m-%d')
         all_events = []
-        # Берем первые 30 лиг (можно увеличить, но это займет больше времени)
+        
+        # Берем первые 30 лиг (можно увеличить)
         for league in leagues[:30]:
             league_id = league.get('id')
             league_name = league.get('name')
             if not league_id: continue
             events = get_events_for_league(league_id, "GB")
             if events:
-                # Берем по 10 матчей из лиги
-                for ev in events[:10]:
+                for ev in events:
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
-                    all_events.append({
-                        "id": event_id,
-                        "league": league_name,
-                        "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                        "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                        "time": ev.get('time') or ev.get('_group_time') or 'Неизвестно'
-                    })
+                    ev_url = ev.get('url', '')
+                    ev_time = ev.get('time') or ev.get('_group_time') or ''
+                    
+                    # Фильтр по дате: ищем сегодняшнюю дату в URL или времени
+                    if today_str in ev_url or today_str in str(ev_time):
+                        all_events.append({
+                            "id": event_id,
+                            "league": league_name,
+                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
+                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
+                            "time": ev_time if ev_time else "Неизвестно"
+                        })
             time.sleep(0.2)
 
         if not all_events:
-            bot.send_message(message.chat.id, "❌ Матчей не найдено вообще. Возможно, API временно не отдает данные.")
+            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} не найдено. Возможно, на сегодня нет игр в выбранных лигах.")
             return
 
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей на сегодня. Собираю коэффициенты...")
         final_data = []
 
         for i, ev in enumerate(all_events):
@@ -137,28 +143,53 @@ def run_parser(message):
             if odds_data and 'data' in odds_data:
                 bookies = odds_data['data']
                 if isinstance(bookies, dict):
-                    bookies = list(bookies.values())
-                for bookie in bookies:
-                    try:
-                        opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                        live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
-                        
-                        if not opening or not isinstance(opening, dict): continue
+                    # Если data - словарь, ключи могут быть именами букмекеров
+                    for bookie_key, bookie in bookies.items():
+                        try:
+                            opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
+                            live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
+                            
+                            if not opening or not isinstance(opening, dict): continue
+                            
+                            # Имя букмекера: либо из поля 'name', либо из ключа словаря
+                            bookie_name = bookie.get('name') or bookie_key
 
-                        final_data.append({
-                            "Лига": ev['league'],
-                            "Время": ev['time'],
-                            "Матч": f"{ev['home']} vs {ev['away']}",
-                            "Букмекер": bookie.get('name', 'Unknown'),
-                            "Открытие П1": opening.get('1'),
-                            "Открытие X": opening.get('X'),
-                            "Открытие П2": opening.get('2'),
-                            "Текущий П1": live.get('1'),
-                            "Текущий X": live.get('X'),
-                            "Текущий П2": live.get('2')
-                        })
-                    except Exception:
-                        continue
+                            final_data.append({
+                                "Лига": ev['league'],
+                                "Время": ev['time'],
+                                "Матч": f"{ev['home']} vs {ev['away']}",
+                                "Букмекер": bookie_name,
+                                "Открытие П1": opening.get('1'),
+                                "Открытие X": opening.get('X'),
+                                "Открытие П2": opening.get('2'),
+                                "Текущий П1": live.get('1'),
+                                "Текущий X": live.get('X'),
+                                "Текущий П2": live.get('2')
+                            })
+                        except Exception:
+                            continue
+                elif isinstance(bookies, list):
+                    for bookie in bookies:
+                        try:
+                            opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
+                            live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
+                            
+                            if not opening or not isinstance(opening, dict): continue
+
+                            final_data.append({
+                                "Лига": ev['league'],
+                                "Время": ev['time'],
+                                "Матч": f"{ev['home']} vs {ev['away']}",
+                                "Букмекер": bookie.get('name', 'Unknown'),
+                                "Открытие П1": opening.get('1'),
+                                "Открытие X": opening.get('X'),
+                                "Открытие П2": opening.get('2'),
+                                "Текущий П1": live.get('1'),
+                                "Текущий X": live.get('X'),
+                                "Текущий П2": live.get('2')
+                            })
+                        except Exception:
+                            continue
             time.sleep(0.15)
 
         if final_data:
@@ -167,7 +198,7 @@ def run_parser(message):
             filename = f"Кэфы_1X2_{datetime.now().strftime('%d_%m_%Y_%H_%M')}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption="✅ Сбор завершен! Все найденные матчи и их коэффициенты.")
+                bot.send_document(message.chat.id, file, caption=f"✅ Сбор завершен! Матчи на {today_str}")
             os.remove(filename)
         else:
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились (матчи были, но данные пустые).")
