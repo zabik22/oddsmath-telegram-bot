@@ -47,6 +47,20 @@ TARGET_LEAGUES = [
     "Ecuador - Serie A"
 ]
 
+# Создаем список ключевых слов из названий (разбиваем по словам и убираем мусор)
+# Например, из "Morocco - Botola Pro GNF 1" получим ["morocco", "botola", "pro", "gnf"]
+# Это гарантирует, что мы найдем лигу, даже если она называется чуть иначе.
+KEYWORDS = []
+for league in TARGET_LEAGUES:
+    # Убираем " - " и разбиваем на слова
+    parts = league.lower().replace(" - ", " ").split()
+    # Берем только слова длиннее 2 символов, чтобы не ловить мусор (типа "1", "a")
+    clean_parts = [p for p in parts if len(p) > 2 and p not in ["liga", "division", "league", "premier", "super"]]
+    KEYWORDS.extend(clean_parts)
+
+# Убираем дубликаты
+KEYWORDS = list(set(KEYWORDS))
+
 @app.route('/')
 def home():
     return "Bot is alive!"
@@ -62,13 +76,15 @@ def get_filtered_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
-        target_keywords = [league.lower() for league in TARGET_LEAGUES]
+        
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
                     name_lower = name.lower()
-                    if any(keyword in name_lower for keyword in target_keywords):
+                    
+                    # Проверяем, есть ли хотя бы одно ключевое слово в названии
+                    if any(keyword in name_lower for keyword in KEYWORDS):
                         all_leagues.append({
                             "id": league_info.get('id'),
                             "name": name
