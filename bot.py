@@ -27,193 +27,55 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-def get_all_leagues():
-    url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
-    params = {"language": "en"}
-    try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        data = response.json()
-        all_leagues = []
-        for country_id, country_data in data.items():
-            if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
-                for league_id, league_info in country_data['leagues'].items():
-                    all_leagues.append({
-                        "id": league_info.get('id'),
-                        "name": league_info.get('name')
-                    })
-        return all_leagues
-    except Exception:
-        return []
-
-def find_events_recursively(obj, events_list, current_group_time=None):
-    if isinstance(obj, dict):
-        if 'time' in obj and 'events' in obj:
-            current_group_time = obj['time']
-        has_id = 'id' in obj or 'event_id' in obj
-        if has_id:
-            val = obj.get('id') or obj.get('event_id')
-            if isinstance(val, int) or (isinstance(val, str) and '-' not in val):
-                if 'time' not in obj and current_group_time:
-                    obj['_group_time'] = current_group_time
-                events_list.append(obj)
-                return
-        for value in obj.values():
-            find_events_recursively(value, events_list, current_group_time)
-    elif isinstance(obj, list):
-        for item in obj:
-            find_events_recursively(item, events_list, current_group_time)
-
-def get_events_for_league(league_id, country_code):
-    url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    params = {"language": "en", "league_id": league_id, "country_code": country_code}
-    try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        data = response.json()
-        events = []
-        if isinstance(data, dict) and 'data' in data:
-            find_events_recursively(data['data'], events)
-        return events
-    except Exception:
-        return []
-
-def get_odds_details_for_event(event_id):
-    url = "https://www.oddsmath.com/api/v1/live-odds.json/"
-    params = {
-        "event_id": str(event_id),
-        "cat_id": 0,
-        "include_exchanges": 1,
-        "language": "en",
-        "country_code": "GB"
-    }
-    try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        return response.json()
-    except Exception:
-        return None
-
 def run_parser(message):
     try:
-        bot.send_message(message.chat.id, "⏳ Начинаю сбор данных. Ищу матчи на сегодня (по Москве)...")
-        leagues = get_all_leagues()
-        if not leagues:
-            bot.send_message(message.chat.id, "❌ Не удалось получить список лиг.")
-            return
-
         # Дата по Москве
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        all_events = []
-        total_leagues = len(leagues)
-        
-        # Отправляем сообщение о старте и сохраняем его ID для редактирования
-        status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
-        
-        for idx, league in enumerate(leagues):
-            league_id = league.get('id')
-            league_name = league.get('name')
-            if not league_id: continue
-            
-            # Обновляем сообщение каждые 20 лиг, чтобы не спамить
-            if idx % 20 == 0:
-                try:
-                    bot.edit_message_text(f"🔍 Проверяю лиги... {idx}/{total_leagues} (Сейчас: {league_name})", 
-                                          chat_id=message.chat.id, message_id=status_msg.message_id)
-                except:
-                    pass # Если не удалось обновить, ничего страшного
-            
-            events = get_events_for_league(league_id, "GB")
-            if events:
-                for ev in events:
-                    event_id = ev.get('id') or ev.get('event_id')
-                    if not event_id: continue
-                    
-                    ev_time = ev.get('time') or ev.get('_group_time') or ''
-                    ev_url = ev.get('url', '')
-                    
-                    if today_str in str(ev_time) or today_str in ev_url:
-                        all_events.append({
-                            "id": event_id,
-                            "league": league_name,
-                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time if ev_time else "Неизвестно"
-                        })
-            time.sleep(0.1) # Чуть быстрее
+        bot.send_message(message.chat.id, f"⏳ Ищу матчи на {today_str} (МСК). Пробую разные эндпоинты...")
 
-        # Удаляем сообщение статуса после завершения поиска
-        try:
-            bot.delete_message(message.chat.id, status_msg.message_id)
-        except:
-            pass
+        # Список возможных эндпоинтов для поиска матчей по дате
+        endpoints = [
+            "https://www.oddsmath.com/api/v1/matches-by-date.json/",
+            "https://www.oddsmath.com/api/v1/events-by-date.json/",
+            "https://www.oddsmath.com/api/v1/schedule.json/",
+            "https://www.oddsmath.com/api/v1/matches.json/"
+        ]
 
-        if not all_events:
-            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} (МСК) не найдено. Возможно, на сегодня нет линии.")
+        working_url = None
+        working_data = None
+
+        for url in endpoints:
+            params = {
+                "sport_type": "soccer",
+                "date": today_str,
+                "language": "en",
+                "country_code": "GB"
+            }
+            try:
+                response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+                if response.status_code == 200:
+                    data = response.json()
+                    # Проверяем, что в ответе есть какие-то данные, а не ошибка
+                    if isinstance(data, dict) and 'error' not in data:
+                        # Если есть поле 'data' и оно не пустое, или это список
+                        if ('data' in data and data['data']) or (isinstance(data, list) and data):
+                            working_url = url
+                            working_data = data
+                            bot.send_message(message.chat.id, f"✅ Найден рабочий эндпоинт: {url}")
+                            break
+            except Exception:
+                continue
+
+        if not working_url:
+            bot.send_message(message.chat.id, "❌ Не удалось найти эндпоинт для матчей по дате. Возможно, API изменилось.")
             return
 
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
-        final_data = []
+        # Дебаг: показываем структуру ответа (первые 500 символов)
+        debug_text = str(working_data)[:500]
+        bot.send_message(message.chat.id, f"🔍 Структура ответа:\n`{debug_text}`", parse_mode='Markdown')
 
-        for i, ev in enumerate(all_events):
-            odds_data = get_odds_details_for_event(ev['id'])
-
-            if odds_data and 'data' in odds_data:
-                bookies = odds_data['data']
-                
-                if isinstance(bookies, list):
-                    for bookie in bookies:
-                        try:
-                            opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                            live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
-                            if not opening: continue
-                            
-                            final_data.append({
-                                "Лига": ev['league'],
-                                "Время (МСК)": ev['time'],
-                                "Матч": f"{ev['home']} vs {ev['away']}",
-                                "Букмекер": bookie.get('name', 'Unknown'),
-                                "Открытие П1": opening.get('1'),
-                                "Открытие X": opening.get('X'),
-                                "Открытие П2": opening.get('2'),
-                                "Текущий П1": live.get('1'),
-                                "Текущий X": live.get('X'),
-                                "Текущий П2": live.get('2')
-                            })
-                        except: continue
-                
-                elif isinstance(bookies, dict):
-                    for bookie_key, bookie in bookies.items():
-                        try:
-                            opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                            live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
-                            if not opening: continue
-                            
-                            final_data.append({
-                                "Лига": ev['league'],
-                                "Время (МСК)": ev['time'],
-                                "Матч": f"{ev['home']} vs {ev['away']}",
-                                "Букмекер": bookie.get('name') or bookie_key,
-                                "Открытие П1": opening.get('1'),
-                                "Открытие X": opening.get('X'),
-                                "Открытие П2": opening.get('2'),
-                                "Текущий П1": live.get('1'),
-                                "Текущий X": live.get('X'),
-                                "Текущий П2": live.get('2')
-                            })
-                        except: continue
-            time.sleep(0.1)
-
-        if final_data:
-            df = pd.DataFrame(final_data)
-            df = df.sort_values(by=["Время (МСК)", "Лига"])
-            filename = f"Кэфы_1X2_{today_str}.xlsx"
-            df.to_excel(filename, index=False)
-            with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption=f"✅ Сбор завершен! Матчи на {today_str} (МСК)")
-            os.remove(filename)
-        else:
-            bot.send_message(message.chat.id, "❌ Кэфы не спарсились. Возможно, API не отдает opening odds.")
-            
     except Exception as e:
         error_text = traceback.format_exc()
         bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
