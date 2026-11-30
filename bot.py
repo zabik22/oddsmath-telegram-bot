@@ -46,15 +46,18 @@ def get_all_leagues():
     except Exception as e:
         return []
 
-# --- НОВАЯ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ ПОИСКА СОБЫТИЙ ---
+# --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ПОИСКА МАТЧЕЙ ---
 def find_events_recursively(obj, events_list):
-    """Рекурсивно ищет все словари с id или event_id и добавляет их в events_list."""
+    """Ищет матчи, проверяя наличие ID и названий команд."""
     if isinstance(obj, dict):
-        # Если это событие (есть id или event_id)
-        if 'id' in obj or 'event_id' in obj:
+        # Проверяем, что это именно матч (есть ID и есть поле home/team1)
+        has_id = 'id' in obj or 'event_id' in obj
+        has_teams = 'home' in obj or 'team1' in obj or 'home_name' in obj
+        
+        if has_id and has_teams:
             events_list.append(obj)
         else:
-            # Иначе обходим все значения
+            # Если это просто группа (например, по дате), лезем внутрь
             for value in obj.values():
                 find_events_recursively(value, events_list)
     elif isinstance(obj, list):
@@ -71,9 +74,8 @@ def get_events_for_league(league_id, country_code):
         events = []
         if isinstance(data, dict) and 'data' in data:
             find_events_recursively(data['data'], events)
-                
         return events
-    except Exception as e:
+    except Exception:
         return []
 
 def get_odds_details_for_event(event_id):
@@ -108,21 +110,24 @@ def run_parser(message):
             
             events = get_events_for_league(league_id, "GB")
             if events:
-                # Берем до 3 матчей из лиги для теста
-                for ev in events[:3]:
+                for ev in events[:2]: # Берем по 2 матча
                     event_id = ev.get('id') or ev.get('event_id')
-                    if not event_id:
-                        continue
+                    if not event_id: continue
+                    
+                    # Извлекаем названия команд, поддерживая разные варианты
+                    home = ev.get('home') or ev.get('team1') or ev.get('home_name') or 'Home'
+                    away = ev.get('away') or ev.get('team2') or ev.get('away_name') or 'Away'
+                    
                     all_events.append({
                         "id": event_id,
-                        "home": ev.get('home', 'Home'),
-                        "away": ev.get('away', 'Away'),
+                        "home": home,
+                        "away": away,
                         "league": league_name
                     })
             time.sleep(0.3)
 
         if not all_events:
-            bot.send_message(message.chat.id, "❌ Актуальных матчей сейчас не найдено. Возможно, API временно не отдает данные.")
+            bot.send_message(message.chat.id, "❌ Актуальных матчей сейчас не найдено.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
@@ -132,10 +137,11 @@ def run_parser(message):
         for i, ev in enumerate(all_events):
             odds_data = get_odds_details_for_event(ev['id'])
             
-            # Дебаг только для первого матча, если данные не пришли
+            # Дебаг для первого матча
             if i == 0 and (not odds_data or 'data' not in odds_data or not odds_data['data']):
-                debug_text = json.dumps(odds_data, indent=2)[:800]
-                bot.send_message(message.chat.id, f"🔍 Дебаг кэфов для {ev['home']} (ID: {ev['id']}):\n\n`{debug_text}`", parse_mode='Markdown')
+                debug_text = json.dumps(odds_data, indent=2)[:600]
+                ev_json = json.dumps(ev, indent=2, ensure_ascii=False)
+                bot.send_message(message.chat.id, f"🔍 Дебаг для {ev['home']}\n\nМатч: `{ev_json}`\n\nОтвет API: `{debug_text}`", parse_mode='Markdown')
 
             if odds_data and 'data' in odds_data:
                 bookies = odds_data['data']
@@ -144,7 +150,6 @@ def run_parser(message):
                     
                 for bookie in bookies:
                     try:
-                        # Пытаемся найти стартовые кэфы
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         live = bookie.get('live') or bookie.get('odds') or bookie.get('live_odds', {})
                         
