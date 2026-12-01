@@ -19,9 +19,9 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ТОЧНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
-    # --- Из самых первых скриншотов ---
+    # --- Базовые из самых первых скриншотов ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -49,44 +49,57 @@ TARGET_LEAGUES = [
     "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
     "Ecuador - Serie A",
     
-    # --- Из первых добавленных (Fares Lopes и т.д.) ---
+    # --- Средние добавления ---
     "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
     "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
     "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
     "Turkey - Cup", "Iraq - Premier League", "Macedonia - Prva Liga", "Poland - Cup",
+    "Netherlands - Eredivisie U19", "Serbia - Prva Liga", "Algeria - Ligue 2",
+    "Uganda - Super League", "South Africa - Cup", "FIFA - World Cup Women",
+    "International - Friendlies Women U20", "Bosnia-Herzegovina - Premier Liga",
+    "Germany - DFB Cup", "Romania - Cup", "Netherlands - KNVB Beker Cup",
+    "Egypt - League Cup", "Spain - Copa del Rey", "Switzerland - Cup",
+    "Africa - CAF - Confederations Cup", "Denmark - DBU Pokalen",
+    "England - League 1", "England - Premier League 2 - Cup",
+    "International - Club Friendlies U21", "International - Premier League International Cup U23",
+    "Wales - Welsh Division One", "England - Conference North",
+    "England - League 2", "England - Northern Division One",
+    "England - Northern Premier Division", "England - Southern Division One",
+    "England - Southern Premier Division", "Northern Ireland - Premiership",
+    "Scotland - Championship", "Italy - Cup", "San Marino - Campionato Sammarinese",
 
     # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 6 СКРИНШОТОВ ---
-    "Netherlands - Eredivisie U19",
-    "Serbia - Prva Liga",
-    "Algeria - Ligue 2",
-    "Uganda - Super League",
-    "South Africa - Cup",
-    "FIFA - World Cup Women",
-    "International - Friendlies Women U20",
-    "Bosnia-Herzegovina - Premier Liga",
-    "Germany - DFB Cup",
-    "Romania - Cup",
-    "Netherlands - KNVB Beker Cup",
-    "Egypt - League Cup",
-    "Spain - Copa del Rey",
-    "Switzerland - Cup",
-    "Africa - CAF - Confederations Cup",
-    "Denmark - DBU Pokalen",
-    "England - League 1",
-    "England - Premier League 2 - Cup",
-    "International - Club Friendlies U21",
-    "International - Premier League International Cup U23",
-    "Wales - Welsh Division One",
-    "England - Conference North",
-    "England - League 2",
-    "England - Northern Division One",
-    "England - Northern Premier Division",
-    "England - Southern Division One",
-    "England - Southern Premier Division",
-    "Northern Ireland - Premiership",
-    "Scotland - Championship",
-    "Italy - Cup",
-    "San Marino - Campionato Sammarinese"
+    "CONCACAF - Caribbean Club Championship",
+    "CONCACAF - Championship Women",
+    "Venezuela - Cup",
+    "Philippines - PFL",
+    "Indonesia - Indonesian Cups",
+    "AFC - Asian Cup Clubs",
+    "South Korea - K-League Challenge",
+    "Croatia - League U19",
+    "Philippines - UFL",
+    "Poland - Division 2",
+    "Portugal - Championship U19",
+    "Romania - Superliga Women",
+    "Uzbekistan - PFL",
+    "Croatia - Cup",
+    "Serbia - Cup",
+    "Albania - Superliga",
+    "Italy - Italy Serie D Cup",
+    "Italy - Serie D",
+    "Belarus - Premier League",
+    "Slovenia - 2nd SNL",
+    "Jordan - Premier League",
+    "Nigeria - Premier League",
+    "Czech Republic - Cup",
+    "Czech Republic - First League",
+    "Germany - Regionalliga North",
+    "Greece - Cup",
+    "Austria - Regional Cup",
+    "Germany - Regionalliga",
+    "Spain - Tercera Division",
+    "England - Premier League",
+    "Scotland - Premier League"
 ]
 
 @app.route('/')
