@@ -19,8 +19,8 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
+    # ... (список лиг оставляем без изменений) ...
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -163,13 +163,14 @@ def convert_to_msk(utc_time_str):
     except:
         return utc_time_str
 
-def run_parser(message, mode="all"):
+def run_parser(message, mode="all", target_date=None):
     try:
-        msk_now = datetime.utcnow() + timedelta(hours=3)
-        today_str = msk_now.strftime('%Y-%m-%d')
+        if not target_date:
+            msk_now = datetime.utcnow() + timedelta(hours=3)
+            target_date = msk_now.strftime('%Y-%m-%d')
         
         mode_text = "все матчи" if mode == "all" else "LIVE матчи" if mode == "live" else "завершенные матчи"
-        bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {today_str} (МСК)...")
+        bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {target_date} (МСК)...")
         
         leagues = get_filtered_leagues()
         if not leagues:
@@ -201,18 +202,17 @@ def run_parser(message, mode="all"):
                     ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
                     ev_time_msk = convert_to_msk(ev_time_raw)
                     
-                    # Берем статус и счет
                     status = ev.get('status') or ev.get('match_status') or ''
                     score = ev.get('score') or ev.get('result') or ''
                     
                     # Фильтр по дате
-                    if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
-                        # ФИЛЬТР ПО СТАТУСУ
+                    if target_date in str(ev_time_raw) or target_date in str(ev_time_msk):
                         is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
                         is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
                         
                         if mode == "live" and not is_live:
                             continue
+                        # Для вчерашнего дня (finished) фильтруем строго по завершенным
                         if mode == "finished" and not is_finished:
                             continue
                             
@@ -235,7 +235,7 @@ def run_parser(message, mode="all"):
             pass
 
         if not all_events:
-            bot.send_message(message.chat.id, f"❌ {mode_text.capitalize()} на {today_str} (МСК) не найдено.")
+            bot.send_message(message.chat.id, f"❌ {mode_text.capitalize()} на {target_date} (МСК) не найдено.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
@@ -292,10 +292,8 @@ def run_parser(message, mode="all"):
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # СОРТИРОВКА ПО ВРЕМЕНИ
         match_details.sort(key=lambda x: x['time'])
 
-        # ОТПРАВКА В ТЕЛЕГРАМ
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
             
@@ -340,10 +338,10 @@ def run_parser(message, mode="all"):
         if final_data:
             df = pd.DataFrame(final_data)
             df = df.sort_values(by=["Время (МСК)", "Лига"])
-            filename = f"Кэфы_{mode}_{today_str}.xlsx"
+            filename = f"Кэфы_{mode}_{target_date}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text})")
+                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text} на {target_date})")
             os.remove(filename)
 
     except Exception as e:
@@ -352,7 +350,7 @@ def run_parser(message, mode="all"):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные матчи\n/get_odds — все матчи")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные сегодня\n/yesterday — завершенные вчера\n/get_odds — все матчи")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
@@ -365,6 +363,12 @@ def get_live(message):
 @bot.message_handler(commands=['finished'])
 def get_finished(message):
     threading.Thread(target=run_parser, args=(message, "finished")).start()
+
+@bot.message_handler(commands=['yesterday'])
+def get_yesterday(message):
+    msk_now = datetime.utcnow() + timedelta(hours=3)
+    yesterday_str = (msk_now - timedelta(days=1)).strftime('%Y-%m-%d')
+    threading.Thread(target=run_parser, args=(message, "finished", yesterday_str)).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
