@@ -21,7 +21,6 @@ HEADERS = {
 
 # --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
-    # --- Базовые из самых первых скриншотов ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -48,8 +47,6 @@ TARGET_LEAGUES = [
     "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
     "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
     "Ecuador - Serie A",
-    
-    # --- Средние добавления ---
     "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
     "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
     "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
@@ -67,38 +64,16 @@ TARGET_LEAGUES = [
     "England - Northern Premier Division", "England - Southern Division One",
     "England - Southern Premier Division", "Northern Ireland - Premiership",
     "Scotland - Championship", "Italy - Cup", "San Marino - Campionato Sammarinese",
-
-    # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 6 СКРИНШОТОВ ---
-    "CONCACAF - Caribbean Club Championship",
-    "CONCACAF - Championship Women",
-    "Venezuela - Cup",
-    "Philippines - PFL",
-    "Indonesia - Indonesian Cups",
-    "AFC - Asian Cup Clubs",
-    "South Korea - K-League Challenge",
-    "Croatia - League U19",
-    "Philippines - UFL",
-    "Poland - Division 2",
-    "Portugal - Championship U19",
-    "Romania - Superliga Women",
-    "Uzbekistan - PFL",
-    "Croatia - Cup",
-    "Serbia - Cup",
-    "Albania - Superliga",
-    "Italy - Italy Serie D Cup",
-    "Italy - Serie D",
-    "Belarus - Premier League",
-    "Slovenia - 2nd SNL",
-    "Jordan - Premier League",
-    "Nigeria - Premier League",
-    "Czech Republic - Cup",
-    "Czech Republic - First League",
-    "Germany - Regionalliga North",
-    "Greece - Cup",
-    "Austria - Regional Cup",
-    "Germany - Regionalliga",
-    "Spain - Tercera Division",
-    "England - Premier League",
+    "CONCACAF - Caribbean Club Championship", "CONCACAF - Championship Women",
+    "Venezuela - Cup", "Philippines - PFL", "Indonesia - Indonesian Cups",
+    "AFC - Asian Cup Clubs", "South Korea - K-League Challenge", "Croatia - League U19",
+    "Philippines - UFL", "Poland - Division 2", "Portugal - Championship U19",
+    "Romania - Superliga Women", "Uzbekistan - PFL", "Croatia - Cup", "Serbia - Cup",
+    "Albania - Superliga", "Italy - Italy Serie D Cup", "Italy - Serie D",
+    "Belarus - Premier League", "Slovenia - 2nd SNL", "Jordan - Premier League",
+    "Nigeria - Premier League", "Czech Republic - Cup", "Czech Republic - First League",
+    "Germany - Regionalliga North", "Greece - Cup", "Austria - Regional Cup",
+    "Germany - Regionalliga", "Spain - Tercera Division", "England - Premier League",
     "Scotland - Premier League"
 ]
 
@@ -117,13 +92,10 @@ def get_filtered_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
-        
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
-                    
-                    # Строгое совпадение по списку
                     if name in TARGET_LEAGUES:
                         all_leagues.append({
                             "id": league_info.get('id'),
@@ -191,12 +163,13 @@ def convert_to_msk(utc_time_str):
     except:
         return utc_time_str
 
-def run_parser(message):
+def run_parser(message, mode="all"):
     try:
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        bot.send_message(message.chat.id, f"⏳ Начинаю сбор данных на {today_str} (МСК)...")
+        mode_text = "все матчи" if mode == "all" else "LIVE матчи" if mode == "live" else "завершенные матчи"
+        bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {today_str} (МСК)...")
         
         leagues = get_filtered_leagues()
         if not leagues:
@@ -228,13 +201,31 @@ def run_parser(message):
                     ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
                     ev_time_msk = convert_to_msk(ev_time_raw)
                     
+                    # Берем статус и счет
+                    status = ev.get('status') or ev.get('match_status') or ''
+                    score = ev.get('score') or ev.get('result') or ''
+                    
+                    # Фильтр по дате
                     if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
+                        # ФИЛЬТР ПО СТАТУСУ
+                        is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
+                        is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
+                        
+                        if mode == "live" and not is_live:
+                            continue
+                        if mode == "finished" and not is_finished:
+                            continue
+                            
                         all_events.append({
                             "id": event_id,
                             "league": league_name,
                             "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
                             "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time_msk
+                            "time": ev_time_msk,
+                            "status": status,
+                            "score": score,
+                            "is_live": is_live,
+                            "is_finished": is_finished
                         })
             time.sleep(0.1)
 
@@ -244,7 +235,7 @@ def run_parser(message):
             pass
 
         if not all_events:
-            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} (МСК) не найдено.")
+            bot.send_message(message.chat.id, f"❌ {mode_text.capitalize()} на {today_str} (МСК) не найдено.")
             return
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
@@ -289,6 +280,10 @@ def run_parser(message):
                     "league": ev['league'],
                     "match": f"{ev['home']} vs {ev['away']}",
                     "time": ev['time'],
+                    "status": ev['status'],
+                    "score": ev['score'],
+                    "is_live": ev['is_live'],
+                    "is_finished": ev['is_finished'],
                     "odds": bookies_list
                 })
             time.sleep(0.2)
@@ -303,7 +298,19 @@ def run_parser(message):
         # ОТПРАВКА В ТЕЛЕГРАМ
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
-            msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
+            
+            if match['is_live']:
+                msg += f"🔴 **LIVE** | ⚽ {match['match']} ({match['time']} МСК)\n"
+                if match['score']:
+                    msg += f"📊 Счёт: **{match['score']}**\n\n"
+                else:
+                    msg += "\n"
+            elif match['is_finished']:
+                msg += f"🏁 **Завершен** | ⚽ {match['match']} ({match['time']} МСК)\n"
+                msg += f"📊 Счёт: **{match['score']}**\n\n"
+            else:
+                msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
+                
             for o in match['odds']:
                 msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
             
@@ -322,6 +329,8 @@ def run_parser(message):
                     "Лига": match['league'],
                     "Время (МСК)": match['time'],
                     "Матч": match['match'],
+                    "Статус": "LIVE" if match['is_live'] else "Завершен" if match['is_finished'] else "Ожидается",
+                    "Счёт": match['score'],
                     "Букмекер": o['bookie'],
                     "П1": o['p1'],
                     "X": o['x'],
@@ -331,10 +340,10 @@ def run_parser(message):
         if final_data:
             df = pd.DataFrame(final_data)
             df = df.sort_values(by=["Время (МСК)", "Лига"])
-            filename = f"Кэфы_1X2_{today_str}.xlsx"
+            filename = f"Кэфы_{mode}_{today_str}.xlsx"
             df.to_excel(filename, index=False)
             with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption="📊 Excel-файл со всеми кэфами")
+                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text})")
             os.remove(filename)
 
     except Exception as e:
@@ -343,11 +352,19 @@ def run_parser(message):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Напиши /get_odds для сбора коэффициентов.")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные матчи\n/get_odds — все матчи")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
-    threading.Thread(target=run_parser, args=(message,)).start()
+    threading.Thread(target=run_parser, args=(message, "all")).start()
+
+@bot.message_handler(commands=['live'])
+def get_live(message):
+    threading.Thread(target=run_parser, args=(message, "live")).start()
+
+@bot.message_handler(commands=['finished'])
+def get_finished(message):
+    threading.Thread(target=run_parser, args=(message, "finished")).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
