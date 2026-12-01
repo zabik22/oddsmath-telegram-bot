@@ -3,80 +3,17 @@ import threading
 from flask import Flask
 import telebot
 import requests
-import pandas as pd
 import time
 from datetime import datetime, timedelta
 import traceback
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
+ODDS_API_KEY = os.environ.get('ODDS_API_KEY') # Ключ The Odds API
+
 bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Referer": "https://www.oddsmath.com/",
-    "Origin": "https://www.oddsmath.com"
-}
-
-TARGET_LEAGUES = [
-    # ... (список лиг оставляем без изменений) ...
-    "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
-    "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
-    "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
-    "Paraguay - Primera Division", "International - Friendlies Women", "Argentina - Liga Profesional",
-    "Colombia - Liga Postobon", "Mexico - Primera Division", "Indonesia - Super League",
-    "UEFA - European Championship U19 Women", "Myanmar - National League", "Georgia - Pirveli Liga",
-    "Kenya - Premier League", "Ukraine - First League", "Ethiopia - Premier League",
-    "India - I-League", "Armenia - Premier League", "Ukraine - Premier League",
-    "Iran - Division 1", "Kosovo - Superliga", "Montenegro - First League",
-    "Thailand - Division 1", "Saudi Arabia - Division 1", "Bulgaria - B PFG",
-    "FIFA - World Cup U17", "Romania - Liga 2", "Iran - Pro League",
-    "Algeria - Ligue 1", "Greece - Super League 2", "Serbia - Super Liga",
-    "Tunisia - League 2", "International - Friendlies Women U23", "Bulgaria - A PFG",
-    "England - Professional Development League", "India - Super League", 
-    "Russia - 1st Division", "Russia - Premier League",
-    "Qatar - Q League", "Kuwait - Premier League", "Cameroon - Elite One",
-    "Georgia - Umaglesi Liga", "Czech Republic - FNL", "Turkey - Super League",
-    "Poland - Division 1", "Cyprus - 1st Division",
-    "Israel - Liga Leumit", "Italy - Serie A", "Denmark - Superliga",
-    "Israel - Premier League", "Norway - Tippeligaen", "Poland - Ekstraklasa",
-    "Portugal - Liga de Honra", "Romania - Superliga", "Israel - Liga Bet North / South",
-    "Belgium - Beloften Pro League U21", "England - Premier League 2", "England - Premier League U21",
-    "Hungary - NB 2", "Italy - Lega Pro", "Italy - Serie B",
-    "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
-    "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
-    "Ecuador - Serie A",
-    "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
-    "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
-    "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
-    "Turkey - Cup", "Iraq - Premier League", "Macedonia - Prva Liga", "Poland - Cup",
-    "Netherlands - Eredivisie U19", "Serbia - Prva Liga", "Algeria - Ligue 2",
-    "Uganda - Super League", "South Africa - Cup", "FIFA - World Cup Women",
-    "International - Friendlies Women U20", "Bosnia-Herzegovina - Premier Liga",
-    "Germany - DFB Cup", "Romania - Cup", "Netherlands - KNVB Beker Cup",
-    "Egypt - League Cup", "Spain - Copa del Rey", "Switzerland - Cup",
-    "Africa - CAF - Confederations Cup", "Denmark - DBU Pokalen",
-    "England - League 1", "England - Premier League 2 - Cup",
-    "International - Club Friendlies U21", "International - Premier League International Cup U23",
-    "Wales - Welsh Division One", "England - Conference North",
-    "England - League 2", "England - Northern Division One",
-    "England - Northern Premier Division", "England - Southern Division One",
-    "England - Southern Premier Division", "Northern Ireland - Premiership",
-    "Scotland - Championship", "Italy - Cup", "San Marino - Campionato Sammarinese",
-    "CONCACAF - Caribbean Club Championship", "CONCACAF - Championship Women",
-    "Venezuela - Cup", "Philippines - PFL", "Indonesia - Indonesian Cups",
-    "AFC - Asian Cup Clubs", "South Korea - K-League Challenge", "Croatia - League U19",
-    "Philippines - UFL", "Poland - Division 2", "Portugal - Championship U19",
-    "Romania - Superliga Women", "Uzbekistan - PFL", "Croatia - Cup", "Serbia - Cup",
-    "Albania - Superliga", "Italy - Italy Serie D Cup", "Italy - Serie D",
-    "Belarus - Premier League", "Slovenia - 2nd SNL", "Jordan - Premier League",
-    "Nigeria - Premier League", "Czech Republic - Cup", "Czech Republic - First League",
-    "Germany - Regionalliga North", "Greece - Cup", "Austria - Regional Cup",
-    "Germany - Regionalliga", "Spain - Tercera Division", "England - Premier League",
-    "Scotland - Premier League"
-]
-
+# Нам больше не нужен OddsMath для вчерашнего дня, но оставим Flask для Render
 @app.route('/')
 def home():
     return "Bot is alive!"
@@ -85,264 +22,167 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-def get_filtered_leagues():
-    url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
-    params = {"language": "en"}
+# --- ФУНКЦИИ ДЛЯ THE ODDS API ---
+def get_yesterday_scores():
+    """Получает завершенные матчи за последние 3 дня (включая вчера)"""
+    if not ODDS_API_KEY:
+        return None, "Не задан ODDS_API_KEY"
+    
+    # Получаем список всех футбольных лиг, чтобы запросить по ним результаты
+    url_sports = "https://api.the-odds-api.com/v4/sports"
+    params_sports = {"apiKey": ODDS_API_KEY}
+    
     try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        data = response.json()
-        all_leagues = []
-        for country_id, country_data in data.items():
-            if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
-                for league_id, league_info in country_data['leagues'].items():
-                    name = league_info.get('name', '')
-                    if name in TARGET_LEAGUES:
-                        all_leagues.append({
-                            "id": league_info.get('id'),
-                            "name": name
-                        })
-        return all_leagues
-    except Exception:
-        return []
+        resp = requests.get(url_sports, params=params_sports, timeout=10)
+        resp.raise_for_status()
+        sports = resp.json()
+    except Exception as e:
+        return None, f"Ошибка получения лиг: {e}"
 
-def find_events_recursively(obj, events_list, current_group_time=None):
-    if isinstance(obj, dict):
-        if 'time' in obj and 'events' in obj:
-            current_group_time = obj['time']
-        has_id = 'id' in obj or 'event_id' in obj
-        if has_id:
-            val = obj.get('id') or obj.get('event_id')
-            if isinstance(val, int) or (isinstance(val, str) and '-' not in val):
-                if 'time' not in obj and current_group_time:
-                    obj['_group_time'] = current_group_time
-                events_list.append(obj)
-                return
-        for value in obj.values():
-            find_events_recursively(value, events_list, current_group_time)
-    elif isinstance(obj, list):
-        for item in obj:
-            find_events_recursively(item, events_list, current_group_time)
+    # Фильтруем только футбол
+    soccer_keys = [s['key'] for s in sports if 'soccer' in s['key'].lower()]
+    
+    all_scores = []
+    # Запрашиваем результаты по каждой лиге (days_from=3 включает вчера)
+    for sport_key in soccer_keys:
+        url_scores = f"https://api.the-odds-api.com/v4/sports/{sport_key}/scores"
+        params_scores = {
+            "apiKey": ODDS_API_KEY,
+            "daysFrom": 3, # Важно: 1-3 дня
+            "dateFormat": "iso"
+        }
+        try:
+            resp = requests.get(url_scores, params=params_scores, timeout=10)
+            if resp.status_code == 200:
+                events = resp.json()
+                for ev in events:
+                    if ev.get('completed') and ev.get('scores'):
+                        all_scores.append(ev)
+        except Exception:
+            continue
+        time.sleep(0.1) # Пауза, чтобы не спамить
+    
+    return all_scores, None
 
-def get_events_for_league(league_id, country_code):
-    url = "https://www.oddsmath.com/api/v1/events-by-league.json/"
-    params = {"language": "en", "league_id": league_id, "country_code": country_code}
-    try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        data = response.json()
-        events = []
-        if isinstance(data, dict) and 'data' in data:
-            find_events_recursively(data['data'], events)
-        return events
-    except Exception:
-        return []
-
-def get_odds_details_for_event(event_id):
-    url = "https://www.oddsmath.com/api/v1/live-odds.json/"
+def get_historical_odds(sport_key, event_id, commence_time):
+    """Получает исторические кэфы для события (только для платных ключей)"""
+    url = f"https://api.the-odds-api.com/v4/historical/sports/{sport_key}/events/{event_id}/odds"
     params = {
-        "event_id": str(event_id),
-        "cat_id": 0,
-        "include_exchanges": 1,
-        "language": "en",
-        "country_code": "GB"
+        "apiKey": ODDS_API_KEY,
+        "regions": "eu", # Европейские букмекеры (Pinnacle, 1xBet и т.д.)
+        "markets": "h2h", # 1X2
+        "oddsFormat": "decimal",
+        "dateFormat": "iso",
+        "date": commence_time # Берем время начала матча (или чуть раньше)
     }
     try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        return response.json()
+        resp = requests.get(url, params=params, timeout=10)
+        if resp.status_code == 200:
+            return resp.json()
+        else:
+            return None # Скорее всего, бесплатный тариф
     except Exception:
         return None
 
-def convert_to_msk(utc_time_str):
-    if not utc_time_str or ':' not in utc_time_str:
-        return utc_time_str
+# --- ОСНОВНАЯ ЛОГИКА ---
+def run_yesterday_parser(message):
     try:
-        time_parts = utc_time_str.split(' ')
-        time_only = time_parts[-1]
-        h, m = map(int, time_only.split(':')[:2])
-        dt = datetime(2000, 1, 1, h, m) + timedelta(hours=3)
-        return dt.strftime('%H:%M')
-    except:
-        return utc_time_str
-
-def run_parser(message, mode="all", target_date=None):
-    try:
-        if not target_date:
-            msk_now = datetime.utcnow() + timedelta(hours=3)
-            target_date = msk_now.strftime('%Y-%m-%d')
-        
-        mode_text = "все матчи" if mode == "all" else "LIVE матчи" if mode == "live" else "завершенные матчи"
-        bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {target_date} (МСК)...")
-        
-        leagues = get_filtered_leagues()
-        if not leagues:
-            bot.send_message(message.chat.id, "❌ В списке нужных лиг сегодня нет матчей.")
+        if not ODDS_API_KEY:
+            bot.send_message(message.chat.id, "❌ Не задан ODDS_API_KEY. Добавь его в Render.")
             return
 
-        total_leagues = len(leagues)
-        status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
+        # Вычисляем вчерашнюю дату по МСК
+        msk_now = datetime.utcnow() + timedelta(hours=3)
+        yesterday_dt = msk_now - timedelta(days=1)
+        yesterday_str = yesterday_dt.strftime('%Y-%m-%d')
         
-        all_events = []
-        for idx, league in enumerate(leagues):
-            league_id = league.get('id')
-            league_name = league.get('name')
-            if not league_id: continue
-            
-            if idx % 5 == 0:
+        bot.send_message(message.chat.id, f"⏳ Собираю результаты и кэфы за {yesterday_str}...")
+
+        # 1. Получаем результаты
+        scores, error = get_yesterday_scores()
+        if error:
+            bot.send_message(message.chat.id, f"❌ {error}")
+            return
+        
+        if not scores:
+            bot.send_message(message.chat.id, f"❌ Вчера ({yesterday_str}) не было завершенных матчей или API их не отдал.")
+            return
+
+        # Фильтруем только вчерашние (по дате commence_time)
+        yesterday_events = []
+        for ev in scores:
+            try:
+                # commence_time в ISO формате, парсим
+                ev_time = datetime.fromisoformat(ev['commence_time'].replace('Z', '+00:00'))
+                # Переводим в МСК для сравнения
+                ev_time_msk = ev_time + timedelta(hours=3)
+                if ev_time_msk.strftime('%Y-%m-%d') == yesterday_str:
+                    yesterday_events.append(ev)
+            except:
+                continue
+        
+        if not yesterday_events:
+            bot.send_message(message.chat.id, f"❌ За {yesterday_str} (МСК) завершенных матчей не найдено.")
+            return
+
+        bot.send_message(message.chat.id, f"✅ Найдено {len(yesterday_events)} матчей. Собираю кэфы...")
+
+        # 2. Для каждого матча пытаемся получить исторические кэфы
+        final_data = []
+        for i, ev in enumerate(yesterday_events):
+            # Обновляем статус
+            if i % 5 == 0:
                 try:
-                    bot.edit_message_text(f"🔍 Проверяю лиги... {idx}/{total_leagues} ({league_name})", 
-                                          chat_id=message.chat.id, message_id=status_msg.message_id)
+                    bot.edit_message_text(f"🔍 Собираю кэфы... {i+1}/{len(yesterday_events)}", 
+                                          chat_id=message.chat.id, message_id=message.message_id + 1) # +1 т.к. это второе сообщение
                 except:
                     pass
+
+            # Формируем счет
+            home_score = "?"
+            away_score = "?"
+            for s in ev.get('scores', []):
+                if s['name'] == ev['home_team']:
+                    home_score = s['score']
+                elif s['name'] == ev['away_team']:
+                    away_score = s['score']
+            score_str = f"{home_score} - {away_score}"
+
+            # Пытаемся получить кэфы
+            odds_data = get_historical_odds(ev['sport_key'], ev['id'], ev['commence_time'])
             
-            events = get_events_for_league(league_id, "GB")
-            if events:
-                for ev in events:
-                    event_id = ev.get('id') or ev.get('event_id')
-                    if not event_id: continue
-                    
-                    ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
-                    ev_time_msk = convert_to_msk(ev_time_raw)
-                    
-                    status = ev.get('status') or ev.get('match_status') or ''
-                    score = ev.get('score') or ev.get('result') or ''
-                    
-                    # Фильтр по дате
-                    if target_date in str(ev_time_raw) or target_date in str(ev_time_msk):
-                        is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
-                        is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
-                        
-                        if mode == "live" and not is_live:
-                            continue
-                        # Для вчерашнего дня (finished) фильтруем строго по завершенным
-                        if mode == "finished" and not is_finished:
-                            continue
-                            
-                        all_events.append({
-                            "id": event_id,
-                            "league": league_name,
-                            "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
-                            "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time_msk,
-                            "status": status,
-                            "score": score,
-                            "is_live": is_live,
-                            "is_finished": is_finished
-                        })
-            time.sleep(0.1)
+            odds_str = "Кэфы недоступны (нужен платный тариф)"
+            if odds_data and 'data' in odds_data:
+                # Парсим кэфы из ответа
+                try:
+                    bookmakers = odds_data['data'].get('bookmakers', [])
+                    if bookmakers:
+                        # Берем первого букмекера для примера
+                        bookie = bookmakers[0]
+                        outcomes = bookie['markets'][0]['outcomes']
+                        p1 = next((o['price'] for o in outcomes if o['name'] == ev['home_team']), '?')
+                        x = next((o['price'] for o in outcomes if o['name'] == 'Draw'), '?')
+                        p2 = next((o['price'] for o in outcomes if o['name'] == ev['away_team']), '?')
+                        odds_str = f"П1: {p1} / X: {x} / П2: {p2} (от {bookie['title']})"
+                except:
+                    pass
 
-        try:
-            bot.delete_message(message.chat.id, status_msg.message_id)
-        except:
-            pass
+            final_data.append({
+                "league": ev.get('sport_title', 'Unknown'),
+                "match": f"{ev['home_team']} vs {ev['away_team']}",
+                "score": score_str,
+                "odds": odds_str
+            })
+            time.sleep(0.3) # Пауза, чтобы не спамить API
 
-        if not all_events:
-            bot.send_message(message.chat.id, f"❌ {mode_text.capitalize()} на {target_date} (МСК) не найдено.")
-            return
-
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты...")
-        
-        match_details = []
-        
-        for i, ev in enumerate(all_events):
-            odds_data = get_odds_details_for_event(ev['id'])
-            if not odds_data or 'data' not in odds_data:
-                continue
-                
-            bookies = odds_data['data']
-            bookies_list = []
-            
-            if isinstance(bookies, dict):
-                for bookie_key, bookie in bookies.items():
-                    try:
-                        opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                        if not opening: continue
-                        bookies_list.append({
-                            "bookie": bookie.get('name') or bookie_key,
-                            "p1": opening.get('1'),
-                            "x": opening.get('X'),
-                            "p2": opening.get('2')
-                        })
-                    except: continue
-            elif isinstance(bookies, list):
-                for bookie in bookies:
-                    try:
-                        opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
-                        if not opening: continue
-                        bookies_list.append({
-                            "bookie": bookie.get('name', 'Unknown'),
-                            "p1": opening.get('1'),
-                            "x": opening.get('X'),
-                            "p2": opening.get('2')
-                        })
-                    except: continue
-            
-            if bookies_list:
-                match_details.append({
-                    "league": ev['league'],
-                    "match": f"{ev['home']} vs {ev['away']}",
-                    "time": ev['time'],
-                    "status": ev['status'],
-                    "score": ev['score'],
-                    "is_live": ev['is_live'],
-                    "is_finished": ev['is_finished'],
-                    "odds": bookies_list
-                })
-            time.sleep(0.2)
-
-        if not match_details:
-            bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
-            return
-
-        match_details.sort(key=lambda x: x['time'])
-
-        for match in match_details:
-            msg = f"🏆 **{match['league']}**\n"
-            
-            if match['is_live']:
-                msg += f"🔴 **LIVE** | ⚽ {match['match']} ({match['time']} МСК)\n"
-                if match['score']:
-                    msg += f"📊 Счёт: **{match['score']}**\n\n"
-                else:
-                    msg += "\n"
-            elif match['is_finished']:
-                msg += f"🏁 **Завершен** | ⚽ {match['match']} ({match['time']} МСК)\n"
-                msg += f"📊 Счёт: **{match['score']}**\n\n"
-            else:
-                msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
-                
-            for o in match['odds']:
-                msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
-            
-            if len(msg) > 4000:
-                for i in range(0, len(msg), 4000):
-                    bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
-            else:
-                bot.send_message(message.chat.id, msg, parse_mode='Markdown')
+        # 3. Отправка результата
+        for item in final_data:
+            msg = f"🏆 **{item['league']}**\n"
+            msg += f"⚽ {item['match']}\n"
+            msg += f"🏁 Счёт: **{item['score']}**\n"
+            msg += f"📊 {item['odds']}\n"
+            bot.send_message(message.chat.id, msg, parse_mode='Markdown')
             time.sleep(0.3)
-
-        # EXCEL
-        final_data = []
-        for match in match_details:
-            for o in match['odds']:
-                final_data.append({
-                    "Лига": match['league'],
-                    "Время (МСК)": match['time'],
-                    "Матч": match['match'],
-                    "Статус": "LIVE" if match['is_live'] else "Завершен" if match['is_finished'] else "Ожидается",
-                    "Счёт": match['score'],
-                    "Букмекер": o['bookie'],
-                    "П1": o['p1'],
-                    "X": o['x'],
-                    "П2": o['p2']
-                })
-        
-        if final_data:
-            df = pd.DataFrame(final_data)
-            df = df.sort_values(by=["Время (МСК)", "Лига"])
-            filename = f"Кэфы_{mode}_{target_date}.xlsx"
-            df.to_excel(filename, index=False)
-            with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text} на {target_date})")
-            os.remove(filename)
 
     except Exception as e:
         error_text = traceback.format_exc()
@@ -350,25 +190,11 @@ def run_parser(message, mode="all", target_date=None):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные сегодня\n/yesterday — завершенные вчера\n/get_odds — все матчи")
-
-@bot.message_handler(commands=['get_odds'])
-def get_odds(message):
-    threading.Thread(target=run_parser, args=(message, "all")).start()
-
-@bot.message_handler(commands=['live'])
-def get_live(message):
-    threading.Thread(target=run_parser, args=(message, "live")).start()
-
-@bot.message_handler(commands=['finished'])
-def get_finished(message):
-    threading.Thread(target=run_parser, args=(message, "finished")).start()
+    bot.send_message(message.chat.id, "Привет! Напиши /yesterday, чтобы получить результаты и кэфы за вчерашний день (The Odds API).")
 
 @bot.message_handler(commands=['yesterday'])
 def get_yesterday(message):
-    msk_now = datetime.utcnow() + timedelta(hours=3)
-    yesterday_str = (msk_now - timedelta(days=1)).strftime('%Y-%m-%d')
-    threading.Thread(target=run_parser, args=(message, "finished", yesterday_str)).start()
+    threading.Thread(target=run_yesterday_parser, args=(message,)).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
