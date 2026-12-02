@@ -180,6 +180,8 @@ def run_parser(message, mode="all"):
         status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
         
         all_events = []
+        seen_event_ids = set() # ДЛЯ ДЕДУПЛИКАЦИИ МАТЧЕЙ
+        
         for idx, league in enumerate(leagues):
             league_id = league.get('id')
             league_name = league.get('name')
@@ -198,13 +200,17 @@ def run_parser(message, mode="all"):
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
+                    # ДЕДУПЛИКАЦИЯ
+                    if event_id in seen_event_ids:
+                        continue
+                    seen_event_ids.add(event_id)
+                    
                     ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
                     ev_time_msk = convert_to_msk(ev_time_raw)
                     
                     status = ev.get('status') or ev.get('match_status') or ''
                     score = ev.get('score') or ev.get('result') or ''
                     
-                    # Фильтр по дате
                     if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
                         is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
                         is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
@@ -247,14 +253,20 @@ def run_parser(message, mode="all"):
                 
             bookies = odds_data['data']
             bookies_list = []
+            seen_bookies = set() # ДЛЯ ДЕДУПЛИКАЦИИ БУКМЕКЕРОВ
             
             if isinstance(bookies, dict):
                 for bookie_key, bookie in bookies.items():
                     try:
+                        name = bookie.get('name') or bookie_key
+                        if name in seen_bookies: # ПРОВЕРКА
+                            continue
+                        seen_bookies.add(name)
+                        
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
                         bookies_list.append({
-                            "bookie": bookie.get('name') or bookie_key,
+                            "bookie": name,
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
                             "p2": opening.get('2')
@@ -263,10 +275,15 @@ def run_parser(message, mode="all"):
             elif isinstance(bookies, list):
                 for bookie in bookies:
                     try:
+                        name = bookie.get('name', 'Unknown')
+                        if name in seen_bookies: # ПРОВЕРКА
+                            continue
+                        seen_bookies.add(name)
+                        
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
                         bookies_list.append({
-                            "bookie": bookie.get('name', 'Unknown'),
+                            "bookie": name,
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
                             "p2": opening.get('2')
