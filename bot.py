@@ -7,6 +7,7 @@ import pandas as pd
 import time
 from datetime import datetime, timedelta
 import traceback
+import re
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
 bot = telebot.TeleBot(BOT_TOKEN)
@@ -21,7 +22,6 @@ HEADERS = {
 
 # --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
-    # --- Из самых первых скриншотов ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -48,8 +48,6 @@ TARGET_LEAGUES = [
     "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
     "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
     "Ecuador - Serie A",
-    
-    # --- Средние добавления ---
     "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
     "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
     "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
@@ -67,35 +65,16 @@ TARGET_LEAGUES = [
     "England - Northern Premier Division", "England - Southern Division One",
     "England - Southern Premier Division", "Northern Ireland - Premiership",
     "Scotland - Championship", "Italy - Cup", "San Marino - Campionato Sammarinese",
-
-    # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 4 СКРИНШОТОВ ---
-    "Oman - Professional League",
-    "Kuwait - Division 1",
-    "Saudi Arabia - Pro League",
-    "United Arab Emirates - Premier League",
-    "Qatar - Stars League",
-    "Bahrain - Premier League",
-    "Israel - Liga Alef North / South",
-    "Slovenia - Prva Liga",
-    "Hungary - NB 1",
-    "Croatia - 1. HNL",
-    "Egypt - 2nd Division",
-    "Jordan - 1st Division",
-    "Lebanon - Premier League",
-    "El Salvador - Segunda Division",
-    "CONCACAF - Championship Women",
-    "Chile - Cup",
-    "Chile - Primera B",
-    "Trinidad and Tobago - TT Pro League",
-    "Argentina - Cup",
-    "Argentina - Primera B Nacional",
-    "Nicaragua - Primera Division",
-    "USA - Major League Soccer",
-    "CONCACAF - Copa Centroamericana",
-    "Honduras - Liga Nacional",
-    "Guatemala - Liga Nacional",
-    "Jordan - Shield Cup",
-    "Sweden - Allsvenskan",
+    "Oman - Professional League", "Kuwait - Division 1", "Saudi Arabia - Pro League",
+    "United Arab Emirates - Premier League", "Qatar - Stars League", "Bahrain - Premier League",
+    "Israel - Liga Alef North / South", "Slovenia - Prva Liga", "Hungary - NB 1",
+    "Croatia - 1. HNL", "Egypt - 2nd Division", "Jordan - 1st Division",
+    "Lebanon - Premier League", "El Salvador - Segunda Division",
+    "CONCACAF - Championship Women", "Chile - Cup", "Chile - Primera B",
+    "Trinidad and Tobago - TT Pro League", "Argentina - Cup", "Argentina - Primera B Nacional",
+    "Nicaragua - Primera Division", "USA - Major League Soccer",
+    "CONCACAF - Copa Centroamericana", "Honduras - Liga Nacional",
+    "Guatemala - Liga Nacional", "Jordan - Shield Cup", "Sweden - Allsvenskan",
     "France - Championnat National"
 ]
 
@@ -106,6 +85,13 @@ def home():
 def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
+
+# --- ФУНКЦИЯ ДЛЯ ЭКРАНИРОВАНИЯ СИМВОЛОВ ---
+def escape_markdown(text):
+    if not text:
+        return ""
+    # Убираем или экранируем символы, ломающие Markdown
+    return str(text).replace('_', ' ').replace('*', '').replace('`', '').replace('[', '').replace(']', '')
 
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
@@ -202,7 +188,7 @@ def run_parser(message, mode="all"):
         status_msg = bot.send_message(message.chat.id, f"🔍 Проверяю {total_leagues} лиг...")
         
         all_events = []
-        seen_event_ids = set() # ДЛЯ ДЕДУПЛИКАЦИИ МАТЧЕЙ
+        seen_event_ids = set()
         
         for idx, league in enumerate(leagues):
             league_id = league.get('id')
@@ -222,7 +208,6 @@ def run_parser(message, mode="all"):
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
                     
-                    # ДЕДУПЛИКАЦИЯ
                     if event_id in seen_event_ids:
                         continue
                     seen_event_ids.add(event_id)
@@ -275,20 +260,19 @@ def run_parser(message, mode="all"):
                 
             bookies = odds_data['data']
             bookies_list = []
-            seen_bookies = set() # ДЛЯ ДЕДУПЛИКАЦИИ БУКМЕКЕРОВ
+            seen_bookies = set()
             
             if isinstance(bookies, dict):
                 for bookie_key, bookie in bookies.items():
                     try:
                         name = bookie.get('name') or bookie_key
-                        if name in seen_bookies: # ПРОВЕРКА
-                            continue
+                        if name in seen_bookies: continue
                         seen_bookies.add(name)
                         
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
                         bookies_list.append({
-                            "bookie": name,
+                            "bookie": escape_markdown(name),
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
                             "p2": opening.get('2')
@@ -298,14 +282,13 @@ def run_parser(message, mode="all"):
                 for bookie in bookies:
                     try:
                         name = bookie.get('name', 'Unknown')
-                        if name in seen_bookies: # ПРОВЕРКА
-                            continue
+                        if name in seen_bookies: continue
                         seen_bookies.add(name)
                         
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
                         bookies_list.append({
-                            "bookie": name,
+                            "bookie": escape_markdown(name),
                             "p1": opening.get('1'),
                             "x": opening.get('X'),
                             "p2": opening.get('2')
@@ -314,11 +297,11 @@ def run_parser(message, mode="all"):
             
             if bookies_list:
                 match_details.append({
-                    "league": ev['league'],
-                    "match": f"{ev['home']} vs {ev['away']}",
+                    "league": escape_markdown(ev['league']),
+                    "match": f"{escape_markdown(ev['home'])} vs {escape_markdown(ev['away'])}",
                     "time": ev['time'],
                     "status": ev['status'],
-                    "score": ev['score'],
+                    "score": escape_markdown(ev['score']),
                     "is_live": ev['is_live'],
                     "is_finished": ev['is_finished'],
                     "odds": bookies_list
@@ -351,6 +334,7 @@ def run_parser(message, mode="all"):
             
             if len(msg) > 4000:
                 for i in range(0, len(msg), 4000):
+                    # При разбивке на части тоже используем Markdown, но уже с очищенным текстом
                     bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
             else:
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
