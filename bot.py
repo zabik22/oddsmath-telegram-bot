@@ -21,6 +21,7 @@ HEADERS = {
 
 # --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
+    # --- Из самых первых скриншотов ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -47,6 +48,8 @@ TARGET_LEAGUES = [
     "Spain - Segunda Division", "England - Isthmian Premier League", "England - Ryman Division One",
     "Morocco - Botola Pro GNF 1", "Spain - Primera Division", "Portugal - Primeira Liga",
     "Ecuador - Serie A",
+    
+    # --- Средние добавления ---
     "Brazil - Fares Lopes Cup", "Jamaica - Premier League", "Brazil - Campeonato Paulista U20",
     "Uruguay - Cup", "Bangladesh - Federation Cup", "Vietnam - V-League 2",
     "Italy - Primavera Cup", "AFC - Champions League", "Azerbaijan - Cup",
@@ -64,17 +67,36 @@ TARGET_LEAGUES = [
     "England - Northern Premier Division", "England - Southern Division One",
     "England - Southern Premier Division", "Northern Ireland - Premiership",
     "Scotland - Championship", "Italy - Cup", "San Marino - Campionato Sammarinese",
-    "CONCACAF - Caribbean Club Championship", "CONCACAF - Championship Women",
-    "Venezuela - Cup", "Philippines - PFL", "Indonesia - Indonesian Cups",
-    "AFC - Asian Cup Clubs", "South Korea - K-League Challenge", "Croatia - League U19",
-    "Philippines - UFL", "Poland - Division 2", "Portugal - Championship U19",
-    "Romania - Superliga Women", "Uzbekistan - PFL", "Croatia - Cup", "Serbia - Cup",
-    "Albania - Superliga", "Italy - Italy Serie D Cup", "Italy - Serie D",
-    "Belarus - Premier League", "Slovenia - 2nd SNL", "Jordan - Premier League",
-    "Nigeria - Premier League", "Czech Republic - Cup", "Czech Republic - First League",
-    "Germany - Regionalliga North", "Greece - Cup", "Austria - Regional Cup",
-    "Germany - Regionalliga", "Spain - Tercera Division", "England - Premier League",
-    "Scotland - Premier League"
+
+    # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 4 СКРИНШОТОВ ---
+    "Oman - Professional League",
+    "Kuwait - Division 1",
+    "Saudi Arabia - Pro League",
+    "United Arab Emirates - Premier League",
+    "Qatar - Stars League",
+    "Bahrain - Premier League",
+    "Israel - Liga Alef North / South",
+    "Slovenia - Prva Liga",
+    "Hungary - NB 1",
+    "Croatia - 1. HNL",
+    "Egypt - 2nd Division",
+    "Jordan - 1st Division",
+    "Lebanon - Premier League",
+    "El Salvador - Segunda Division",
+    "CONCACAF - Championship Women",
+    "Chile - Cup",
+    "Chile - Primera B",
+    "Trinidad and Tobago - TT Pro League",
+    "Argentina - Cup",
+    "Argentina - Primera B Nacional",
+    "Nicaragua - Primera Division",
+    "USA - Major League Soccer",
+    "CONCACAF - Copa Centroamericana",
+    "Honduras - Liga Nacional",
+    "Guatemala - Liga Nacional",
+    "Jordan - Shield Cup",
+    "Sweden - Allsvenskan",
+    "France - Championnat National"
 ]
 
 @app.route('/')
