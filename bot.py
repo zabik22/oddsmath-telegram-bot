@@ -201,13 +201,11 @@ def run_parser(message, mode="all"):
                     ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
                     ev_time_msk = convert_to_msk(ev_time_raw)
                     
-                    # Берем статус и счет
                     status = ev.get('status') or ev.get('match_status') or ''
                     score = ev.get('score') or ev.get('result') or ''
                     
                     # Фильтр по дате
                     if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
-                        # ФИЛЬТР ПО СТАТУСУ
                         is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
                         is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
                         
@@ -292,10 +290,8 @@ def run_parser(message, mode="all"):
             bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # СОРТИРОВКА ПО ВРЕМЕНИ
         match_details.sort(key=lambda x: x['time'])
 
-        # ОТПРАВКА В ТЕЛЕГРАМ
         for match in match_details:
             msg = f"🏆 **{match['league']}**\n"
             
@@ -352,7 +348,7 @@ def run_parser(message, mode="all"):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные матчи\n/get_odds — все матчи")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/finished — завершенные сегодня\n/get_odds — все матчи")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
