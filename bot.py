@@ -20,7 +20,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ, С ВОЗВРАЩЕННЫМИ) ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -75,7 +75,11 @@ TARGET_LEAGUES = [
     "Nicaragua - Primera Division", "USA - Major League Soccer",
     "CONCACAF - Copa Centroamericana", "Honduras - Liga Nacional",
     "Guatemala - Liga Nacional", "Jordan - Shield Cup", "Sweden - Allsvenskan",
-    "France - Championnat National"
+    "France - Championnat National",
+    
+    # --- ВОЗВРАЩЕННЫЕ ЛИГИ ---
+    "AFC - Asian Cup Clubs",
+    "Uzbekistan - PFL"
 ]
 
 @app.route('/')
@@ -86,11 +90,9 @@ def run_flask():
     port = int(os.environ.get('PORT', 10000))
     app.run(host='0.0.0.0', port=port)
 
-# --- ФУНКЦИЯ ДЛЯ ЭКРАНИРОВАНИЯ СИМВОЛОВ ---
 def escape_markdown(text):
     if not text:
         return ""
-    # Убираем или экранируем символы, ломающие Markdown
     return str(text).replace('_', ' ').replace('*', '').replace('`', '').replace('[', '').replace(']', '')
 
 def get_filtered_leagues():
@@ -334,7 +336,6 @@ def run_parser(message, mode="all"):
             
             if len(msg) > 4000:
                 for i in range(0, len(msg), 4000):
-                    # При разбивке на части тоже используем Markdown, но уже с очищенным текстом
                     bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
             else:
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
