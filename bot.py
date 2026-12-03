@@ -20,9 +20,8 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ (ОСТАВЛЯЕМ КАК ЕСТЬ) ---
 TARGET_LEAGUES = [
-    # ... (Оставляем твой длинный список лиг без изменений) ...
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -176,12 +175,10 @@ def convert_to_msk(utc_time_str):
     except:
         return utc_time_str
 
-# --- АРХЕТИПЫ ---
+# --- ЛОГИКА АРХЕТИПОВ ПО ТВОИМ ПРАВИЛАМ ---
 def get_archetype(bookies_list):
-    """Вычисляет средние кэфы и округляет до 1 знака для архетипа"""
-    p1_list = []
-    x_list = []
-    p2_list = []
+    """Вычисляет средние кэфы и определяет архетип по правилам"""
+    p1_list, x_list, p2_list = [], [], []
     for b in bookies_list:
         try:
             if b['p1']: p1_list.append(float(b['p1']))
@@ -194,18 +191,36 @@ def get_archetype(bookies_list):
         return None
     
     # Берем медиану (устойчивее к выбросам)
-    avg_p1 = round(statistics.median(p1_list), 1)
-    avg_x = round(statistics.median(x_list), 1)
-    avg_p2 = round(statistics.median(p2_list), 1)
+    avg_p1 = statistics.median(p1_list)
+    avg_x = statistics.median(x_list)
+    avg_p2 = statistics.median(p2_list)
     
-    return (avg_p1, avg_x, avg_p2)
+    # Проверяем, что П1 в диапазоне 1.0 - 2.99
+    if not (1.0 <= avg_p1 <= 2.99):
+        return None
+    
+    # Округляем X и П2 до целых для сравнения
+    r_x = round(avg_x)
+    r_p2 = round(avg_p2)
+    
+    # Формируем архетип
+    # Основной шаблон: П1 в диапазоне 1-2.99, а дальше смотрим на X и П2
+    if r_x == r_p2:
+        # Одинаковые (например, 3/3 или 5/5)
+        return f"1-2.99 / {r_x} / {r_p2} (Равные)"
+    elif r_x < r_p2:
+        # Ничья меньше аутсайдера
+        return f"1-2.99 / {r_x} / {r_p2} (Ничья < Аутсайдер)"
+    else:
+        # Аутсайдер меньше ничьей
+        return f"1-2.99 / {r_x} / {r_p2} (Аутсайдер < Ничья)"
 
 def run_archetype_parser(message):
     try:
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        bot.send_message(message.chat.id, f"⏳ Группирую матчи по архетипам кэфов на {today_str}...")
+        bot.send_message(message.chat.id, f"⏳ Группирую матчи по архетипам (1.0-2.99) на {today_str}...")
         
         leagues = get_filtered_leagues()
         if not leagues:
@@ -257,7 +272,6 @@ def run_archetype_parser(message):
 
         bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Считаю архетипы...")
         
-        # Собираем архетипы
         archetype_groups = {}
         
         for i, ev in enumerate(all_events):
@@ -314,11 +328,10 @@ def run_archetype_parser(message):
         # Сортируем архетипы по количеству матчей (по убыванию)
         sorted_archetypes = dict(sorted(archetype_groups.items(), key=lambda item: len(item[1]), reverse=True))
 
-        bot.send_message(message.chat.id, f"📊 Найдено {len(sorted_archetypes)} архетипов. Вот самые популярные:")
+        bot.send_message(message.chat.id, f"📊 Найдено {len(sorted_archetypes)} архетипов. Вот они (от самых популярных):")
 
         for archetype, matches in sorted_archetypes.items():
-            p1, x, p2 = archetype
-            msg = f"🎯 **Архетип: {p1} / {x} / {p2}** ({len(matches)} матчей)\n\n"
+            msg = f"🎯 **{archetype}** ({len(matches)} матчей)\n\n"
             for m in matches:
                 msg += f"⚽ {m['match']} — {m['league']} ({m['time']} МСК)\n"
             
@@ -335,7 +348,7 @@ def run_archetype_parser(message):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — лайв\n/get_odds — все матчи\n/finished — завершенные (из базы)\n/archetypes — группировка матчей по архетипам кэфов")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — лайв\n/get_odds — все матчи\n/finished — завершенные (из базы)\n/archetypes — группировка матчей по архетипам")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
@@ -344,11 +357,6 @@ def get_odds(message):
 @bot.message_handler(commands=['live'])
 def get_live(message):
     threading.Thread(target=run_parser, args=(message, "live")).start()
-
-@bot.message_handler(commands=['finished'])
-def get_finished(message):
-    # (функция из прошлого кода, оставляем как была)
-    pass 
 
 @bot.message_handler(commands=['archetypes'])
 def get_archetypes(message):
