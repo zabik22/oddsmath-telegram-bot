@@ -8,7 +8,7 @@ import time
 import sqlite3
 from datetime import datetime, timedelta
 import traceback
-import re
+import ast
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
 bot = telebot.TeleBot(BOT_TOKEN)
@@ -204,7 +204,7 @@ def run_parser(message, mode="all"):
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        mode_text = "все матчи" if mode == "all" else "LIVE матчи" if mode == "live" else "завершенные матчи"
+        mode_text = "все матчи" if mode == "all" else "LIVE матчи"
         bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {today_str} (МСК)...")
         
         leagues = get_filtered_leagues()
@@ -245,17 +245,15 @@ def run_parser(message, mode="all"):
                     
                     if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
                         is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
-                        is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
                         
                         if mode == "live" and not is_live: continue
-                        if mode == "finished" and not is_finished: continue
                             
                         all_events.append({
                             "id": event_id, "league": league_name, 
                             "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
                             "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
                             "time": ev_time_msk, "status": status, "score": score,
-                            "is_live": is_live, "is_finished": is_finished
+                            "is_live": is_live
                         })
             time.sleep(0.1)
 
@@ -306,11 +304,11 @@ def run_parser(message, mode="all"):
                     "league": escape_markdown(ev['league']),
                     "match": f"{escape_markdown(ev['home'])} vs {escape_markdown(ev['away'])}",
                     "time": ev['time'], "status": ev['status'], "score": escape_markdown(ev['score']),
-                    "is_live": ev['is_live'], "is_finished": ev['is_finished'],
+                    "is_live": ev['is_live'],
                     "odds": bookies_list
                 })
                 
-                # Сохраняем в БД
+                # Сохраняем в БД (INSERT OR REPLACE обновляет статус и счет, если матч уже есть, сохраняя старые кэфы)
                 bookies_json = str(bookies_list)
                 c.execute('''
                     INSERT OR REPLACE INTO matches (id, league, home, away, time, status, score, date, bookies)
@@ -334,7 +332,7 @@ def run_parser(message, mode="all"):
                 msg += f"🔴 **LIVE** | ⚽ {match['match']} ({match['time']} МСК)\n"
                 if match['score']: msg += f"📊 Счёт: **{match['score']}**\n\n"
                 else: msg += "\n"
-            elif match['is_finished']:
+            elif 'finished' in str(match['status']).lower():
                 msg += f"🏁 **Завершен** | ⚽ {match['match']} ({match['time']} МСК)\n"
                 msg += f"📊 Счёт: **{match['score']}**\n\n"
             else:
@@ -349,66 +347,59 @@ def run_parser(message, mode="all"):
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
             time.sleep(0.3)
 
-        # EXCEL
-        final_data = []
-        for match in match_details:
-            for o in match['odds']:
-                final_data.append({
-                    "Лига": match['league'], "Время (МСК)": match['time'], "Матч": match['match'],
-                    "Статус": "LIVE" if match['is_live'] else "Завершен" if match['is_finished'] else "Ожидается",
-                    "Счёт": match['score'], "Букмекер": o['bookie'], "П1": o['p1'], "X": o['x'], "П2": o['p2']
-                })
-        
-        if final_data:
-            df = pd.DataFrame(final_data)
-            df = df.sort_values(by=["Время (МСК)", "Лига"])
-            filename = f"Кэфы_{mode}_{today_str}.xlsx"
-            df.to_excel(filename, index=False)
-            with open(filename, 'rb') as file:
-                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text})")
-            os.remove(filename)
-
     except Exception as e:
         error_text = traceback.format_exc()
         bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
 
-# --- /finished (ИЗ БАЗЫ) ---
-def run_finished_from_db(message):
+# --- КОМАНДА /compare (ВЫВОД ТЕХ САМЫХ КЭФОВ И СЧЕТА) ---
+def run_comparison(message):
     try:
-        msk_now = datetime.utcnow() + timedelta(hours=3)
-        yesterday_str = (msk_now - timedelta(days=1)).strftime('%Y-%m-%d')
-        today_str = msk_now.strftime('%Y-%m-%d')
-        
-        bot.send_message(message.chat.id, f"⏳ Ищу завершенные матчи в базе за вчера и сегодня...")
-        
         conn = sqlite3.connect('odds.db')
         c = conn.cursor()
+        
+        # Берем завершенные матчи
         c.execute('''
             SELECT league, home, away, time, score, bookies 
             FROM matches 
-            WHERE date IN (?, ?) AND (status LIKE '%finished%' OR status LIKE '%ft%')
-        ''', (today_str, yesterday_str))
+            WHERE status LIKE '%finished%' OR status LIKE '%ft%'
+            ORDER BY date DESC, time DESC
+        ''')
         
         rows = c.fetchall()
         conn.close()
 
         if not rows:
-            bot.send_message(message.chat.id, "❌ В базе пока нет завершенных матчей за вчера и сегодня. Запусти /get_odds, чтобы наполнить базу.")
+            bot.send_message(message.chat.id, "❌ В базе пока нет завершенных матчей. Запусти /get_odds, когда матчи уже закончатся, чтобы бот обновил счет.")
             return
+
+        bot.send_message(message.chat.id, f"📊 Результаты завершенных матчей и кэфы до игры:")
 
         for row in rows:
             league, home, away, time_str, score, bookies_str = row
-            try: bookies = eval(bookies_str) 
-            except: bookies = []
+            
+            try:
+                # Восстанавливаем список словарей с кэфами
+                bookies = ast.literal_eval(bookies_str)
+            except:
+                continue
+            
+            if not bookies:
+                continue
 
+            # Формируем сообщение: Счет и Кэфы от букмекеров
             msg = f"🏆 **{escape_markdown(league)}**\n"
-            msg += f"🏁 **Завершен** | ⚽ {escape_markdown(home)} vs {escape_markdown(away)} ({time_str} МСК)\n"
-            msg += f"📊 Счёт: **{escape_markdown(score)}**\n\n"
+            msg += f"🏁 **Матч:** {escape_markdown(home)} vs {escape_markdown(away)}\n"
+            msg += f"📊 **Итоговый счёт:** **{escape_markdown(score)}** ({time_str} МСК)\n\n"
+            msg += f"🎯 **Коэффициенты до матча:**\n"
             
             for o in bookies:
                 msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
             
-            bot.send_message(message.chat.id, msg, parse_mode='Markdown')
+            if len(msg) > 4000:
+                for i in range(0, len(msg), 4000):
+                    bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
+            else:
+                bot.send_message(message.chat.id, msg, parse_mode='Markdown')
             time.sleep(0.3)
 
     except Exception as e:
@@ -417,7 +408,7 @@ def run_finished_from_db(message):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/get_odds — все матчи (и сохранение в базу)\n/finished — завершенные матчи из базы")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/get_odds — собрать матчи и сохранить кэфы\n/live — только лайв\n/compare — показать кэфы и финальный счёт завершенных матчей")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
@@ -427,9 +418,9 @@ def get_odds(message):
 def get_live(message):
     threading.Thread(target=run_parser, args=(message, "live")).start()
 
-@bot.message_handler(commands=['finished'])
-def get_finished(message):
-    threading.Thread(target=run_finished_from_db, args=(message,)).start()
+@bot.message_handler(commands=['compare'])
+def compare_matches(message):
+    threading.Thread(target=run_comparison, args=(message,)).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
