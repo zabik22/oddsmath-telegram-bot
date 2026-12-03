@@ -5,9 +5,10 @@ import telebot
 import requests
 import pandas as pd
 import time
+import sqlite3
 from datetime import datetime, timedelta
 import traceback
-import statistics
+import re
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
 bot = telebot.TeleBot(BOT_TOKEN)
@@ -20,7 +21,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (ОСТАВЛЯЕМ КАК ЕСТЬ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -92,6 +93,28 @@ TARGET_LEAGUES = [
     "United Arab Emirates - Division 1", "Malaysia - Super League", "Australia - Championship",
     "Bangladesh - Premier League", "Japan - J League", "Argentina - Primera Division Reserves"
 ]
+
+# --- ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ ---
+def init_db():
+    conn = sqlite3.connect('odds.db')
+    c = conn.cursor()
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS matches (
+            id TEXT PRIMARY KEY,
+            league TEXT,
+            home TEXT,
+            away TEXT,
+            time TEXT,
+            status TEXT,
+            score TEXT,
+            date TEXT,
+            bookies TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+init_db()
 
 @app.route('/')
 def home():
@@ -175,52 +198,14 @@ def convert_to_msk(utc_time_str):
     except:
         return utc_time_str
 
-# --- ЛОГИКА АРХЕТИПОВ ПО ТВОИМ ПРАВИЛАМ ---
-def get_archetype(bookies_list):
-    """Вычисляет средние кэфы и определяет архетип по правилам"""
-    p1_list, x_list, p2_list = [], [], []
-    for b in bookies_list:
-        try:
-            if b['p1']: p1_list.append(float(b['p1']))
-            if b['x']: x_list.append(float(b['x']))
-            if b['p2']: p2_list.append(float(b['p2']))
-        except:
-            continue
-    
-    if not p1_list or not x_list or not p2_list:
-        return None
-    
-    # Берем медиану (устойчивее к выбросам)
-    avg_p1 = statistics.median(p1_list)
-    avg_x = statistics.median(x_list)
-    avg_p2 = statistics.median(p2_list)
-    
-    # Проверяем, что П1 в диапазоне 1.0 - 2.99
-    if not (1.0 <= avg_p1 <= 2.99):
-        return None
-    
-    # Округляем X и П2 до целых для сравнения
-    r_x = round(avg_x)
-    r_p2 = round(avg_p2)
-    
-    # Формируем архетип
-    # Основной шаблон: П1 в диапазоне 1-2.99, а дальше смотрим на X и П2
-    if r_x == r_p2:
-        # Одинаковые (например, 3/3 или 5/5)
-        return f"1-2.99 / {r_x} / {r_p2} (Равные)"
-    elif r_x < r_p2:
-        # Ничья меньше аутсайдера
-        return f"1-2.99 / {r_x} / {r_p2} (Ничья < Аутсайдер)"
-    else:
-        # Аутсайдер меньше ничьей
-        return f"1-2.99 / {r_x} / {r_p2} (Аутсайдер < Ничья)"
-
-def run_archetype_parser(message):
+# --- ОСНОВНОЙ ПАРСЕР (/get_odds и /live) ---
+def run_parser(message, mode="all"):
     try:
         msk_now = datetime.utcnow() + timedelta(hours=3)
         today_str = msk_now.strftime('%Y-%m-%d')
         
-        bot.send_message(message.chat.id, f"⏳ Группирую матчи по архетипам (1.0-2.99) на {today_str}...")
+        mode_text = "все матчи" if mode == "all" else "LIVE матчи" if mode == "live" else "завершенные матчи"
+        bot.send_message(message.chat.id, f"⏳ Начинаю сбор {mode_text} на {today_str} (МСК)...")
         
         leagues = get_filtered_leagues()
         if not leagues:
@@ -240,7 +225,7 @@ def run_archetype_parser(message):
             
             if idx % 5 == 0:
                 try:
-                    bot.edit_message_text(f"🔍 Проверяю лиги... {idx}/{total_leagues}", chat_id=message.chat.id, message_id=status_msg.message_id)
+                    bot.edit_message_text(f"🔍 Проверяю лиги... {idx}/{total_leagues} ({league_name})", chat_id=message.chat.id, message_id=status_msg.message_id)
                 except: pass
             
             events = get_events_for_league(league_id, "GB")
@@ -248,18 +233,29 @@ def run_archetype_parser(message):
                 for ev in events:
                     event_id = ev.get('id') or ev.get('event_id')
                     if not event_id: continue
+                    
                     if event_id in seen_event_ids: continue
                     seen_event_ids.add(event_id)
                     
                     ev_time_raw = ev.get('time') or ev.get('_group_time') or ''
                     ev_time_msk = convert_to_msk(ev_time_raw)
                     
+                    status = ev.get('status') or ev.get('match_status') or ''
+                    score = ev.get('score') or ev.get('result') or ''
+                    
                     if today_str in str(ev_time_raw) or today_str in str(ev_time_msk):
+                        is_live = 'live' in str(status).lower() or 'in-play' in str(status).lower()
+                        is_finished = 'finished' in str(status).lower() or 'ft' in str(status).lower()
+                        
+                        if mode == "live" and not is_live: continue
+                        if mode == "finished" and not is_finished: continue
+                            
                         all_events.append({
                             "id": event_id, "league": league_name, 
                             "home": ev.get('hometeam_name') or ev.get('home') or 'Home',
                             "away": ev.get('awayteam_name') or ev.get('away') or 'Away',
-                            "time": ev_time_msk
+                            "time": ev_time_msk, "status": status, "score": score,
+                            "is_live": is_live, "is_finished": is_finished
                         })
             time.sleep(0.1)
 
@@ -267,17 +263,18 @@ def run_archetype_parser(message):
         except: pass
 
         if not all_events:
-            bot.send_message(message.chat.id, f"❌ Матчей на {today_str} не найдено.")
+            bot.send_message(message.chat.id, f"❌ {mode_text.capitalize()} на {today_str} (МСК) не найдено.")
             return
 
-        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Считаю архетипы...")
+        bot.send_message(message.chat.id, f"✅ Найдено {len(all_events)} матчей. Собираю коэффициенты и сохраняю в базу...")
         
-        archetype_groups = {}
-        
+        match_details = []
+        conn = sqlite3.connect('odds.db')
+        c = conn.cursor()
+
         for i, ev in enumerate(all_events):
             odds_data = get_odds_details_for_event(ev['id'])
-            if not odds_data or 'data' not in odds_data:
-                continue
+            if not odds_data or 'data' not in odds_data: continue
                 
             bookies = odds_data['data']
             bookies_list = []
@@ -291,7 +288,7 @@ def run_archetype_parser(message):
                         seen_bookies.add(name)
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
-                        bookies_list.append({"bookie": name, "p1": opening.get('1'), "x": opening.get('X'), "p2": opening.get('2')})
+                        bookies_list.append({"bookie": escape_markdown(name), "p1": opening.get('1'), "x": opening.get('X'), "p2": opening.get('2')})
                     except: continue
             elif isinstance(bookies, list):
                 for bookie in bookies:
@@ -301,46 +298,118 @@ def run_archetype_parser(message):
                         seen_bookies.add(name)
                         opening = bookie.get('opening') or bookie.get('opening_odds') or bookie.get('history', [{}])[-1]
                         if not opening: continue
-                        bookies_list.append({"bookie": name, "p1": opening.get('1'), "x": opening.get('X'), "p2": opening.get('2')})
+                        bookies_list.append({"bookie": escape_markdown(name), "p1": opening.get('1'), "x": opening.get('X'), "p2": opening.get('2')})
                     except: continue
             
-            if not bookies_list:
-                continue
-
-            archetype = get_archetype(bookies_list)
-            if not archetype:
-                continue
-
-            if archetype not in archetype_groups:
-                archetype_groups[archetype] = []
-            
-            archetype_groups[archetype].append({
-                "league": escape_markdown(ev['league']),
-                "match": f"{escape_markdown(ev['home'])} vs {escape_markdown(ev['away'])}",
-                "time": ev['time']
-            })
+            if bookies_list:
+                match_details.append({
+                    "league": escape_markdown(ev['league']),
+                    "match": f"{escape_markdown(ev['home'])} vs {escape_markdown(ev['away'])}",
+                    "time": ev['time'], "status": ev['status'], "score": escape_markdown(ev['score']),
+                    "is_live": ev['is_live'], "is_finished": ev['is_finished'],
+                    "odds": bookies_list
+                })
+                
+                # Сохраняем в БД
+                bookies_json = str(bookies_list)
+                c.execute('''
+                    INSERT OR REPLACE INTO matches (id, league, home, away, time, status, score, date, bookies)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (str(ev['id']), ev['league'], ev['home'], ev['away'], ev['time'], ev['status'], ev['score'], today_str, bookies_json))
+                
             time.sleep(0.2)
+            
+        conn.commit()
+        conn.close()
 
-        if not archetype_groups:
-            bot.send_message(message.chat.id, "❌ Не удалось сформировать архетипы (возможно, мало данных).")
+        if not match_details:
+            bot.send_message(message.chat.id, "❌ Кэфы не спарсились.")
             return
 
-        # Сортируем архетипы по количеству матчей (по убыванию)
-        sorted_archetypes = dict(sorted(archetype_groups.items(), key=lambda item: len(item[1]), reverse=True))
+        match_details.sort(key=lambda x: x['time'])
 
-        bot.send_message(message.chat.id, f"📊 Найдено {len(sorted_archetypes)} архетипов. Вот они (от самых популярных):")
-
-        for archetype, matches in sorted_archetypes.items():
-            msg = f"🎯 **{archetype}** ({len(matches)} матчей)\n\n"
-            for m in matches:
-                msg += f"⚽ {m['match']} — {m['league']} ({m['time']} МСК)\n"
+        for match in match_details:
+            msg = f"🏆 **{match['league']}**\n"
+            if match['is_live']:
+                msg += f"🔴 **LIVE** | ⚽ {match['match']} ({match['time']} МСК)\n"
+                if match['score']: msg += f"📊 Счёт: **{match['score']}**\n\n"
+                else: msg += "\n"
+            elif match['is_finished']:
+                msg += f"🏁 **Завершен** | ⚽ {match['match']} ({match['time']} МСК)\n"
+                msg += f"📊 Счёт: **{match['score']}**\n\n"
+            else:
+                msg += f"⚽ {match['match']} ({match['time']} МСК)\n\n"
+            for o in match['odds']:
+                msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
             
             if len(msg) > 4000:
-                for j in range(0, len(msg), 4000):
-                    bot.send_message(message.chat.id, msg[j:j+4000], parse_mode='Markdown')
+                for i in range(0, len(msg), 4000):
+                    bot.send_message(message.chat.id, msg[i:i+4000], parse_mode='Markdown')
             else:
                 bot.send_message(message.chat.id, msg, parse_mode='Markdown')
-            time.sleep(0.5)
+            time.sleep(0.3)
+
+        # EXCEL
+        final_data = []
+        for match in match_details:
+            for o in match['odds']:
+                final_data.append({
+                    "Лига": match['league'], "Время (МСК)": match['time'], "Матч": match['match'],
+                    "Статус": "LIVE" if match['is_live'] else "Завершен" if match['is_finished'] else "Ожидается",
+                    "Счёт": match['score'], "Букмекер": o['bookie'], "П1": o['p1'], "X": o['x'], "П2": o['p2']
+                })
+        
+        if final_data:
+            df = pd.DataFrame(final_data)
+            df = df.sort_values(by=["Время (МСК)", "Лига"])
+            filename = f"Кэфы_{mode}_{today_str}.xlsx"
+            df.to_excel(filename, index=False)
+            with open(filename, 'rb') as file:
+                bot.send_document(message.chat.id, file, caption=f"📊 Excel-файл ({mode_text})")
+            os.remove(filename)
+
+    except Exception as e:
+        error_text = traceback.format_exc()
+        bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
+
+# --- /finished (ИЗ БАЗЫ) ---
+def run_finished_from_db(message):
+    try:
+        msk_now = datetime.utcnow() + timedelta(hours=3)
+        yesterday_str = (msk_now - timedelta(days=1)).strftime('%Y-%m-%d')
+        today_str = msk_now.strftime('%Y-%m-%d')
+        
+        bot.send_message(message.chat.id, f"⏳ Ищу завершенные матчи в базе за вчера и сегодня...")
+        
+        conn = sqlite3.connect('odds.db')
+        c = conn.cursor()
+        c.execute('''
+            SELECT league, home, away, time, score, bookies 
+            FROM matches 
+            WHERE date IN (?, ?) AND (status LIKE '%finished%' OR status LIKE '%ft%')
+        ''', (today_str, yesterday_str))
+        
+        rows = c.fetchall()
+        conn.close()
+
+        if not rows:
+            bot.send_message(message.chat.id, "❌ В базе пока нет завершенных матчей за вчера и сегодня. Запусти /get_odds, чтобы наполнить базу.")
+            return
+
+        for row in rows:
+            league, home, away, time_str, score, bookies_str = row
+            try: bookies = eval(bookies_str) 
+            except: bookies = []
+
+            msg = f"🏆 **{escape_markdown(league)}**\n"
+            msg += f"🏁 **Завершен** | ⚽ {escape_markdown(home)} vs {escape_markdown(away)} ({time_str} МСК)\n"
+            msg += f"📊 Счёт: **{escape_markdown(score)}**\n\n"
+            
+            for o in bookies:
+                msg += f"• {o['bookie']}: **{o['p1']} / {o['x']} / {o['p2']}**\n"
+            
+            bot.send_message(message.chat.id, msg, parse_mode='Markdown')
+            time.sleep(0.3)
 
     except Exception as e:
         error_text = traceback.format_exc()
@@ -348,7 +417,7 @@ def run_archetype_parser(message):
 
 @bot.message_handler(commands=['start'])
 def start_message(message):
-    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — лайв\n/get_odds — все матчи\n/finished — завершенные (из базы)\n/archetypes — группировка матчей по архетипам")
+    bot.send_message(message.chat.id, "Привет! Используй команды:\n/live — матчи в лайве\n/get_odds — все матчи (и сохранение в базу)\n/finished — завершенные матчи из базы")
 
 @bot.message_handler(commands=['get_odds'])
 def get_odds(message):
@@ -358,9 +427,9 @@ def get_odds(message):
 def get_live(message):
     threading.Thread(target=run_parser, args=(message, "live")).start()
 
-@bot.message_handler(commands=['archetypes'])
-def get_archetypes(message):
-    threading.Thread(target=run_archetype_parser, args=(message,)).start()
+@bot.message_handler(commands=['finished'])
+def get_finished(message):
+    threading.Thread(target=run_finished_from_db, args=(message,)).start()
 
 if __name__ == '__main__':
     threading.Thread(target=run_flask).start()
