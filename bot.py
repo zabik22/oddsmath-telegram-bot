@@ -20,7 +20,7 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ, С ВОЗВРАЩЕННЫМИ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ) ---
 TARGET_LEAGUES = [
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
@@ -76,10 +76,7 @@ TARGET_LEAGUES = [
     "CONCACAF - Copa Centroamericana", "Honduras - Liga Nacional",
     "Guatemala - Liga Nacional", "Jordan - Shield Cup", "Sweden - Allsvenskan",
     "France - Championnat National",
-    
-    # --- ВОЗВРАЩЕННЫЕ ЛИГИ ---
-    "AFC - Asian Cup Clubs",
-    "Uzbekistan - PFL"
+    "AFC - Asian Cup Clubs", "Uzbekistan - PFL"
 ]
 
 @app.route('/')
@@ -95,6 +92,7 @@ def escape_markdown(text):
         return ""
     return str(text).replace('_', ' ').replace('*', '').replace('`', '').replace('[', '').replace(']', '')
 
+# --- УМНАЯ ФИЛЬТРАЦИЯ ПО КЛЮЧЕВЫМ СЛОВАМ ---
 def get_filtered_leagues():
     url = "https://www.oddsmath.com/api/v1/menu-leagues.json/"
     params = {"language": "en"}
@@ -102,17 +100,30 @@ def get_filtered_leagues():
         response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         data = response.json()
         all_leagues = []
+        
+        # Создаем список ключевых слов из названий
+        target_keywords = []
+        for league in TARGET_LEAGUES:
+            words = league.lower().replace('-', ' ').split()
+            # Берем слова длиннее 2 символов, чтобы не ловить мусор
+            target_keywords.extend([w for w in words if len(w) > 2])
+        
+        target_keywords = list(set(target_keywords))
+        
         for country_id, country_data in data.items():
             if 'leagues' in country_data and isinstance(country_data['leagues'], dict):
                 for league_id, league_info in country_data['leagues'].items():
                     name = league_info.get('name', '')
-                    if name in TARGET_LEAGUES:
+                    name_lower = name.lower()
+                    
+                    if any(keyword in name_lower for keyword in target_keywords):
                         all_leagues.append({
                             "id": league_info.get('id'),
                             "name": name
                         })
         return all_leagues
-    except Exception:
+    except Exception as e:
+        print(f"Ошибка лиг: {e}")
         return []
 
 def find_events_recursively(obj, events_list, current_group_time=None):
