@@ -21,8 +21,9 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ ---
-TARGET_LEAGUES = [
+# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ, С НОВЫМИ ИЗ 9 СКРИНШОТОВ) ---
+TARGET_LEAGUES = list(set([
+    # Старые лиги
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -77,7 +78,7 @@ TARGET_LEAGUES = [
     "CONCACAF - Copa Centroamericana", "Honduras - Liga Nacional",
     "Guatemala - Liga Nacional", "Jordan - Shield Cup", "Sweden - Allsvenskan",
     "France - Championnat National", "AFC - Asian Cup Clubs", "Uzbekistan - PFL",
-    "Wales - Welsh Division One", "England - Conference Premier", "England - FA Cup",
+    "England - Conference Premier", "England - FA Cup",
     "Ireland - Leinster Senior League", "Northern Ireland - Championship IFA",
     "Scotland - League Two", "Wales - Premier League", "Belgium - Beker van Belgie",
     "England - Championship", "Gibraltar - Premier Division", "Portugal - Liga 3",
@@ -91,8 +92,30 @@ TARGET_LEAGUES = [
     "Germany - Bundesliga 2", "Croatia - 2. HNL", "Croatia - 3. HNL",
     "Romania - Liga 3", "Thailand - Premier League", "Oman - First Division",
     "United Arab Emirates - Division 1", "Malaysia - Super League", "Australia - Championship",
-    "Bangladesh - Premier League", "Japan - J League", "Argentina - Primera Division Reserves"
-]
+    "Bangladesh - Premier League", "Japan - J League", "Argentina - Primera Division Reserves",
+
+    # --- НОВЫЕ ЛИГИ ИЗ ПОСЛЕДНИХ 9 СКРИНШОТОВ ---
+    "Argentina - Primera B Metropolitana",
+    "USA - UWSL Women",
+    "Africa - CAF - Champions League",
+    "Bolivia - Liga Nacional B",
+    "Andorra - Premier Division",
+    "Uruguay - Segunda Division",
+    "Brazil - Campeonato Carioca B",
+    "Netherlands - Tweede Divisie",
+    "Slovakia - Superliga",
+    "Spain - Segunda Division Women",
+    "Ivory Coast - Ligue 1",
+    "Turkey - 1 Lig",
+    "Portugal - Campeonato de Portugal",
+    "Scotland - League One",
+    "Ghana - Premier League",
+    "Morocco - GNF 2",
+    "Cameroon - Championship Women",
+    "Malta - First Division",
+    "Tunisia - League 1",
+    "France - U19 Matches"
+]))
 
 # --- ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ ---
 def init_db():
@@ -308,7 +331,7 @@ def run_parser(message, mode="all"):
                     "odds": bookies_list
                 })
                 
-                # Сохраняем в БД (INSERT OR REPLACE обновляет статус и счет, если матч уже есть, сохраняя старые кэфы)
+                # Сохраняем в БД
                 bookies_json = str(bookies_list)
                 c.execute('''
                     INSERT OR REPLACE INTO matches (id, league, home, away, time, status, score, date, bookies)
@@ -351,13 +374,12 @@ def run_parser(message, mode="all"):
         error_text = traceback.format_exc()
         bot.send_message(message.chat.id, f"⚠️ ОШИБКА:\n\n`{error_text}`", parse_mode='Markdown')
 
-# --- КОМАНДА /compare (ВЫВОД ТЕХ САМЫХ КЭФОВ И СЧЕТА) ---
+# --- КОМАНДА /compare ---
 def run_comparison(message):
     try:
         conn = sqlite3.connect('odds.db')
         c = conn.cursor()
         
-        # Берем завершенные матчи
         c.execute('''
             SELECT league, home, away, time, score, bookies 
             FROM matches 
@@ -378,7 +400,6 @@ def run_comparison(message):
             league, home, away, time_str, score, bookies_str = row
             
             try:
-                # Восстанавливаем список словарей с кэфами
                 bookies = ast.literal_eval(bookies_str)
             except:
                 continue
@@ -386,7 +407,6 @@ def run_comparison(message):
             if not bookies:
                 continue
 
-            # Формируем сообщение: Счет и Кэфы от букмекеров
             msg = f"🏆 **{escape_markdown(league)}**\n"
             msg += f"🏁 **Матч:** {escape_markdown(home)} vs {escape_markdown(away)}\n"
             msg += f"📊 **Итоговый счёт:** **{escape_markdown(score)}** ({time_str} МСК)\n\n"
