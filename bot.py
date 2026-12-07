@@ -21,9 +21,9 @@ HEADERS = {
     "Origin": "https://www.oddsmath.com"
 }
 
-# --- ПОЛНЫЙ СПИСОК ЛИГ (БЕЗ ПОВТОРЕНИЙ, С НОВЫМИ ИЗ 9 СКРИНШОТОВ) ---
+# --- ПОЛНЫЙ СПИСОК ЛИГ (С АВТОМАТИЧЕСКИМ УДАЛЕНИЕМ ДУБЛИКАТОВ) ---
 TARGET_LEAGUES = list(set([
-    # Старые лиги
+    # --- Старые лиги ---
     "Chile - Primera Division", "Guatemala - Liga Nacional Women", "Guatemala - Primera Division",
     "Bolivia - Primera Division", "Brazil - Serie A", "Chile - Segunda Division",
     "Costa Rica - Liga de Ascenso", "Venezuela - Primera Division", "Argentina - Torneo Federal A",
@@ -93,28 +93,24 @@ TARGET_LEAGUES = list(set([
     "Romania - Liga 3", "Thailand - Premier League", "Oman - First Division",
     "United Arab Emirates - Division 1", "Malaysia - Super League", "Australia - Championship",
     "Bangladesh - Premier League", "Japan - J League", "Argentina - Primera Division Reserves",
+    "Argentina - Primera B Metropolitana", "USA - UWSL Women", "Africa - CAF - Champions League",
+    "Bolivia - Liga Nacional B", "Andorra - Premier Division", "Uruguay - Segunda Division",
+    "Brazil - Campeonato Carioca B", "Netherlands - Tweede Divisie", "Slovakia - Superliga",
+    "Spain - Segunda Division Women", "Ivory Coast - Ligue 1", "Turkey - 1 Lig",
+    "Portugal - Campeonato de Portugal", "Scotland - League One", "Ghana - Premier League",
+    "Morocco - GNF 2", "Cameroon - Championship Women", "Malta - First Division",
+    "Tunisia - League 1", "France - U19 Matches",
 
-    # --- НОВЫЕ ЛИГИ ИЗ ПОСЛЕДНИХ 9 СКРИНШОТОВ ---
-    "Argentina - Primera B Metropolitana",
-    "USA - UWSL Women",
-    "Africa - CAF - Champions League",
-    "Bolivia - Liga Nacional B",
-    "Andorra - Premier Division",
-    "Uruguay - Segunda Division",
-    "Brazil - Campeonato Carioca B",
-    "Netherlands - Tweede Divisie",
-    "Slovakia - Superliga",
-    "Spain - Segunda Division Women",
-    "Ivory Coast - Ligue 1",
-    "Turkey - 1 Lig",
-    "Portugal - Campeonato de Portugal",
-    "Scotland - League One",
-    "Ghana - Premier League",
-    "Morocco - GNF 2",
-    "Cameroon - Championship Women",
-    "Malta - First Division",
-    "Tunisia - League 1",
-    "France - U19 Matches"
+    # --- НОВЫЕ ИЗ ПОСЛЕДНИХ 4 СКРИНШОТОВ ---
+    "Antigua and Barbuda - Premier Division",
+    "Haiti - Division 1",
+    "Dominican Republic - Championship",
+    "Paraguay - Cup",
+    "Uruguay - Primera Division",
+    "Venezuela - Segunda Division",
+    "Hong Kong - League Cup",
+    "England - Premier League Cup U21",
+    "England - Conference South"
 ]))
 
 # --- ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ ---
